@@ -80,7 +80,7 @@ async function fetchTwseDayAllMap() {
   }
 }
 
-function generateReferenceCandles(refPrice, seedStr, count = 120) {
+function generateReferenceCandles(refPrice, seedStr, count = 120, cfg = null) {
   let seed = 0;
   for (let i = 0; i < seedStr.length; i++) {
     seed = (seed * 31 + seedStr.charCodeAt(i)) % 1000003;
@@ -91,8 +91,35 @@ function generateReferenceCandles(refPrice, seedStr, count = 120) {
   };
 
   const candles = [];
-  let price = refPrice * (0.88 + rand() * 0.14);
+  const isIntraday = Boolean(cfg?.intraday);
+  let price = refPrice * (isIntraday ? 0.97 + rand() * 0.05 : 0.88 + rand() * 0.14);
   const now = new Date();
+
+  if (isIntraday) {
+    const stepSec = cfg?.stepSec || 600;
+    const nowSec = Math.floor(now.getTime() / 1000 / stepSec) * stepSec;
+    for (let i = count - 1; i >= 0; i--) {
+      const ts = nowSec - i * stepSec;
+      const drift = (rand() - 0.495) * 0.006;
+      const open = price;
+      const close = Math.max(0.5, open * (1 + drift));
+      const spread = Math.max(open, close) * (0.001 + rand() * 0.004);
+      const high = Math.max(open, close) + spread * rand();
+      const low = Math.max(0.2, Math.min(open, close) - spread * rand());
+      const volume = Math.round((80000 + rand() * 900000) * (refPrice > 500 ? 0.4 : 1.2));
+      candles.push({
+        time: ts,
+        open: Number(open.toFixed(2)),
+        high: Number(high.toFixed(2)),
+        low: Number(low.toFixed(2)),
+        close: Number(close.toFixed(2)),
+        volume,
+      });
+      price = close;
+    }
+    return candles;
+  }
+
   let daysBack = Math.ceil(count * 1.45);
 
   while (candles.length < count && daysBack >= 0) {
@@ -122,20 +149,38 @@ function generateReferenceCandles(refPrice, seedStr, count = 120) {
   return candles;
 }
 
+const INTRADAY_TTL_MS = 30 * 1000;
+
 const RANGE_MAP = {
-  '1m': { range: '1mo', interval: '1d', refCount: 30 },
-  '3m': { range: '3mo', interval: '1d', refCount: 70 },
-  '6m': { range: '6mo', interval: '1d', refCount: 135 },
-  '1y': { range: '1y', interval: '1d', refCount: 260 },
-  '3y': { range: '3y', interval: '1d', refCount: 740 },
-  '2y': { range: '2y', interval: '1wk', refCount: 105 },
+  // 盤中分 K（美股含盤前盤後；10m 由 5m 即時聚合）
+  '5m': { range: '5d', interval: '5m', intraday: true, includePrePost: true, stepSec: 300, refCount: 240 },
+  '10m': {
+    range: '5d',
+    interval: '5m',
+    intraday: true,
+    includePrePost: true,
+    aggregateSec: 600,
+    stepSec: 600,
+    refCount: 160,
+  },
+  '15m': { range: '1mo', interval: '15m', intraday: true, includePrePost: true, stepSec: 900, refCount: 240 },
+  '30m': { range: '1mo', interval: '30m', intraday: true, includePrePost: true, stepSec: 1800, refCount: 180 },
+  '1h': { range: '1mo', interval: '60m', intraday: true, includePrePost: true, stepSec: 3600, refCount: 140 },
+  // 日線與週線
+  '1m': { range: '1mo', interval: '1d', intraday: false, refCount: 30 },
+  '3m': { range: '3mo', interval: '1d', intraday: false, refCount: 70 },
+  '6m': { range: '6mo', interval: '1d', intraday: false, refCount: 135 },
+  '1y': { range: '1y', interval: '1d', intraday: false, refCount: 260 },
+  '3y': { range: '3y', interval: '1d', intraday: false, refCount: 740 },
+  '2y': { range: '2y', interval: '1wk', intraday: false, refCount: 105 },
 };
 
-async function fetchYahooChart(yahooSymbol, rangeKey = '1y') {
+async function fetchYahooChart(yahooSymbol, rangeKey = '1y', market = 'US') {
   const cfg = RANGE_MAP[rangeKey] || RANGE_MAP['1y'];
+  const includePrePost = cfg.intraday && cfg.includePrePost && market !== 'TW';
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
     yahooSymbol
-  )}?range=${cfg.range}&interval=${cfg.interval}&includePrePost=false`;
+  )}?range=${cfg.range}&interval=${cfg.interval}&includePrePost=${includePrePost ? 'true' : 'false'}`;
 
   const json = await fetchJsonWithTimeout(url, 8000);
   const result = json?.chart?.result?.[0];
@@ -144,31 +189,78 @@ async function fetchYahooChart(yahooSymbol, rangeKey = '1y') {
   }
 
   const meta = result.meta;
+  const gmtOffset = Number(meta.gmtoffset || 0);
   const timestamps = result.timestamp || [];
   const quote = result.indicators?.quote?.[0] || {};
   const candles = [];
-  const seenDates = new Set();
 
-  for (let i = 0; i < timestamps.length; i++) {
-    const o = quote.open?.[i];
-    const h = quote.high?.[i];
-    const l = quote.low?.[i];
-    const c = quote.close?.[i];
-    const v = quote.volume?.[i] ?? 0;
-    if (c === null || c === undefined || Number.isNaN(c)) continue;
+  if (cfg.intraday) {
+    const bucketMap = new Map();
+    const aggSec = cfg.aggregateSec || 0;
 
-    const dateStr = new Date(timestamps[i] * 1000).toISOString().slice(0, 10);
-    if (seenDates.has(dateStr)) continue;
-    seenDates.add(dateStr);
+    for (let i = 0; i < timestamps.length; i++) {
+      const o = quote.open?.[i];
+      const h = quote.high?.[i];
+      const l = quote.low?.[i];
+      const c = quote.close?.[i];
+      const v = quote.volume?.[i] ?? 0;
+      if (c === null || c === undefined || Number.isNaN(c)) continue;
 
-    candles.push({
-      time: dateStr,
-      open: Number((o ?? c).toFixed(2)),
-      high: Number((h ?? c).toFixed(2)),
-      low: Number((l ?? c).toFixed(2)),
-      close: Number(c.toFixed(2)),
-      volume: Math.round(v || 0),
-    });
+      // 轉換為交易所當地時間的 Unix 秒數，讓 K 線時間軸自然顯示當地開盤時間（如美東 09:30 / 台北 09:00）
+      const rawLocalSec = Math.floor(timestamps[i] + gmtOffset);
+      const bucketSec = aggSec > 0 ? Math.floor(rawLocalSec / aggSec) * aggSec : rawLocalSec;
+
+      const openVal = Number((o ?? c).toFixed(2));
+      const highVal = Number((h ?? c).toFixed(2));
+      const lowVal = Number((l ?? c).toFixed(2));
+      const closeVal = Number(c.toFixed(2));
+      const volVal = Math.round(v || 0);
+
+      const existing = bucketMap.get(bucketSec);
+      if (!existing) {
+        bucketMap.set(bucketSec, {
+          time: bucketSec,
+          open: openVal,
+          high: highVal,
+          low: lowVal,
+          close: closeVal,
+          volume: volVal,
+        });
+      } else {
+        existing.high = Math.max(existing.high, highVal);
+        existing.low = Math.min(existing.low, lowVal);
+        existing.close = closeVal;
+        existing.volume += volVal;
+      }
+    }
+
+    const sortedKeys = [...bucketMap.keys()].sort((a, b) => a - b);
+    for (const k of sortedKeys) {
+      candles.push(bucketMap.get(k));
+    }
+  } else {
+    const seenDates = new Set();
+    for (let i = 0; i < timestamps.length; i++) {
+      const o = quote.open?.[i];
+      const h = quote.high?.[i];
+      const l = quote.low?.[i];
+      const c = quote.close?.[i];
+      const v = quote.volume?.[i] ?? 0;
+      if (c === null || c === undefined || Number.isNaN(c)) continue;
+
+      const dateStr = new Date(timestamps[i] * 1000).toISOString().slice(0, 10);
+      if (seenDates.has(dateStr)) continue;
+      seenDates.add(dateStr);
+
+      candles.push({
+        time: dateStr,
+        open: Number((o ?? c).toFixed(2)),
+        high: Number((h ?? c).toFixed(2)),
+        low: Number((l ?? c).toFixed(2)),
+        close: Number(c.toFixed(2)),
+        volume: Math.round(v || 0),
+      });
+    }
   }
 
   const lastCandle = candles[candles.length - 1];
@@ -177,15 +269,22 @@ async function fetchYahooChart(yahooSymbol, rangeKey = '1y') {
   const price = Number(
     (meta.regularMarketPrice ?? lastCandle?.close ?? 0).toFixed(2)
   );
-  const prevClose = Number(
-    (
-      meta.chartPreviousClose ??
-      meta.previousClose ??
+  // 修復昨收價優先順序：Yahoo 的 chartPreviousClose 是整張圖表起點（如半年前）而非昨收！
+  // 分 K 時 Yahoo 會回傳準確的 meta.previousClose；日線則優先取前一日收盤 prevCandle.close。
+  const prevCloseCandidate = cfg.intraday
+    ? (meta.previousClose ??
+      meta.regularMarketPreviousClose ??
       prevCandle?.close ??
+      meta.chartPreviousClose ??
+      price)
+    : (meta.previousClose ??
+      meta.regularMarketPreviousClose ??
+      prevCandle?.close ??
+      meta.chartPreviousClose ??
       lastCandle?.open ??
-      price
-    ).toFixed(2)
-  );
+      price);
+
+  const prevClose = Number(prevCloseCandidate.toFixed(2));
   const change = Number((price - prevClose).toFixed(2));
   const changePercent = prevClose ? Number(((change / prevClose) * 100).toFixed(2)) : 0;
 
@@ -219,12 +318,12 @@ export async function getInstrumentDetail(canonicalSymbol, rangeKey = '1y') {
 
   let fetched = null;
   try {
-    fetched = await fetchYahooChart(info.yahooSymbol, rangeKey);
+    fetched = await fetchYahooChart(info.yahooSymbol, rangeKey, info.market);
   } catch {
     // Try TPEx (.TWO) if TW stock fails on .TW
     if (info.market === 'TW' && info.yahooSymbol.endsWith('.TW')) {
       try {
-        fetched = await fetchYahooChart(info.yahooSymbol.replace('.TW', '.TWO'), rangeKey);
+        fetched = await fetchYahooChart(info.yahooSymbol.replace('.TW', '.TWO'), rangeKey, info.market);
       } catch {
         fetched = null;
       }
@@ -237,7 +336,7 @@ export async function getInstrumentDetail(canonicalSymbol, rangeKey = '1y') {
     const rawCode = info.symbol.replace(/^TW:/, '');
     const twseRow = twseMap.get(rawCode);
     const basePrice = twseRow?.price || info.refPrice || 100;
-    const candles = generateReferenceCandles(basePrice, info.symbol, cfg.refCount);
+    const candles = generateReferenceCandles(basePrice, info.symbol, cfg.refCount, cfg);
     if (twseRow && candles.length > 0) {
       const last = candles[candles.length - 1];
       last.open = twseRow.open;
@@ -305,7 +404,11 @@ export async function getInstrumentDetail(canonicalSymbol, rangeKey = '1y') {
     candles: fetched.candles,
   };
 
-  return setCached(cacheKey, payload, rangeKey === '6m' ? QUOTE_TTL_MS : CHART_TTL_MS);
+  return setCached(
+    cacheKey,
+    payload,
+    cfg.intraday ? INTRADAY_TTL_MS : rangeKey === '6m' ? QUOTE_TTL_MS : CHART_TTL_MS
+  );
 }
 
 async function runPool(items, concurrency, fn) {

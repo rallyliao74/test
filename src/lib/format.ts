@@ -89,3 +89,15 @@ export function formatTaipeiTime(isoString?: string): string {
     return isoString;
   }
 }
+
+/** 格式化 K 線時間：日／週線回傳 YYYY-MM-DD；分 K（交易所當地 Unix 秒）回傳 MM/DD HH:mm */
+export function formatCandleTime(time?: string | number): string {
+  if (time === undefined || time === null) return '—';
+  if (typeof time === 'string') return time;
+  const d = new Date(time * 1000);
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mi = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${mm}/${dd} ${hh}:${mi}`;
+}

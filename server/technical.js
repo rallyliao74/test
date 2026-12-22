@@ -144,9 +144,31 @@ function calcATR(candles, period = 14) {
   return recent.reduce((acc, v) => acc + v, 0) / recent.length;
 }
 
-function generateFutureWeekdays(lastDateStr, count) {
+function generateFutureTimes(candles, count) {
+  const lastTime = candles[candles.length - 1].time;
+  if (typeof lastTime === 'number') {
+    // 盤中分 K：取最近幾根的最小正時間間隔（避開隔夜休市跳空）向後推演未來雲帶
+    let stepSec = 600;
+    const diffs = [];
+    for (let i = Math.max(1, candles.length - 15); i < candles.length; i++) {
+      const prev = candles[i - 1].time;
+      const cur = candles[i].time;
+      if (typeof prev === 'number' && typeof cur === 'number' && cur > prev) {
+        diffs.push(cur - prev);
+      }
+    }
+    if (diffs.length > 0) {
+      stepSec = Math.min(...diffs);
+    }
+    const times = [];
+    for (let k = 1; k <= count; k++) {
+      times.push(lastTime + stepSec * k);
+    }
+    return times;
+  }
+
   const dates = [];
-  const d = new Date(`${lastDateStr}T00:00:00Z`);
+  const d = new Date(`${lastTime}T00:00:00Z`);
   while (dates.length < count) {
     d.setUTCDate(d.getUTCDate() + 1);
     const dow = d.getUTCDay();
@@ -452,7 +474,7 @@ export function computeIchimoku(candles, tenkanP = 9, kijunP = 26, spanBP = 52, 
     return (hi + lo) / 2;
   };
 
-  const futureDates = generateFutureWeekdays(candles[candles.length - 1].time, shift);
+  const futureDates = generateFutureTimes(candles, shift);
   const allTimes = [...candles.map((c) => c.time), ...futureDates];
 
   const tenkan = [];

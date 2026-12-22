@@ -40,8 +40,10 @@ export interface InstrumentOverview {
   technicalRating: TechnicalRating;
 }
 
+export type CandleTime = string | number;
+
 export interface CandlePoint {
-  time: string;
+  time: CandleTime;
   open: number;
   high: number;
   low: number;
@@ -79,7 +81,7 @@ export interface PivotRow {
 }
 
 export interface BollingerPoint {
-  time: string;
+  time: CandleTime;
   upper: number;
   middle: number;
   lower: number;
@@ -105,7 +107,7 @@ export interface BollingerSummary {
 }
 
 export interface TdSequentialPoint {
-  time: string;
+  time: CandleTime;
   type: 'up' | 'down';
   count: number;
   close: number;
@@ -126,15 +128,15 @@ export interface TdSequentialSummary {
   lastNine: {
     type: 'up' | 'down';
     labelZh: string;
-    time: string;
+    time: CandleTime;
     close: number;
   } | null;
 }
 
 export interface IchimokuData {
-  tenkan: { time: string; value: number }[];
-  kijun: { time: string; value: number }[];
-  cloud: { time: string; spanA: number; spanB: number }[];
+  tenkan: { time: CandleTime; value: number }[];
+  kijun: { time: CandleTime; value: number }[];
+  cloud: { time: CandleTime; spanA: number; spanB: number }[];
   summary: {
     tenkan: number | null;
     kijun: number | null;
@@ -153,7 +155,7 @@ export interface EmaRibbonData {
   lines: {
     period: number;
     color: string;
-    points: { time: string; value: number }[];
+    points: { time: CandleTime; value: number }[];
   }[];
   summary: {
     fastPeriod: number;
@@ -170,9 +172,9 @@ export interface EmaRibbonData {
 }
 
 export interface VegasTunnelData {
-  ema12: { time: string; value: number }[];
-  tunnel1: { time: string; ema144: number; ema169: number }[];
-  tunnel2: { time: string; ema576: number; ema676: number }[];
+  ema12: { time: CandleTime; value: number }[];
+  tunnel1: { time: CandleTime; ema144: number; ema169: number }[];
+  tunnel2: { time: CandleTime; ema576: number; ema676: number }[];
   summary: {
     ema12: number | null;
     ema144: number;
@@ -187,7 +189,7 @@ export interface VegasTunnelData {
 }
 
 export interface SupertrendData {
-  series: { time: string; value: number; close: number; direction: 1 | -1 }[];
+  series: { time: CandleTime; value: number; close: number; direction: 1 | -1 }[];
   summary: {
     period: number;
     multiplier: number;
@@ -202,7 +204,7 @@ export interface SupertrendData {
 }
 
 export interface NxRibbonPoint {
-  time: string;
+  time: CandleTime;
   a: number;
   b: number;
   a1: number;

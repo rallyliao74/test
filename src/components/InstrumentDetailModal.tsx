@@ -16,6 +16,7 @@ import type {
   PriceAlert,
 } from '../types';
 import {
+  formatCandleTime,
   formatPrice,
   formatRawNumber,
   formatSigned,
@@ -118,10 +119,10 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
 
   const exportCsv = () => {
     if (!detail) return;
-    const header = '日期,開盤,最高,最低,收盤,成交量\n';
+    const header = '時間,開盤,最高,最低,收盤,成交量\n';
     const rows = [...detail.candles]
       .reverse()
-      .map((c) => `${c.time},${c.open},${c.high},${c.low},${c.close},${c.volume}`)
+      .map((c) => `${formatCandleTime(c.time)},${c.open},${c.high},${c.low},${c.close},${c.volume}`)
       .join('\n');
     const blob = new Blob(['\uFEFF' + header + rows], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -441,8 +442,8 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
                           .map((c) => {
                             const diff = c.close - c.open;
                             return (
-                              <tr key={c.time} className="hover:bg-slate-800/30">
-                                <td className="px-4 py-2 text-slate-300">{c.time}</td>
+                              <tr key={String(c.time)} className="hover:bg-slate-800/30">
+                                <td className="px-4 py-2 text-slate-300">{formatCandleTime(c.time)}</td>
                                 <td className="px-3 py-2 text-right text-slate-300">
                                   {formatRawNumber(c.open)}
                                 </td>

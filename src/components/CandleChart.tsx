@@ -20,13 +20,21 @@ interface CandleChartProps {
   loading?: boolean;
 }
 
-const RANGES = [
+const INTRADAY_RANGES = [
+  { key: '5m', label: '5分' },
+  { key: '10m', label: '10分' },
+  { key: '15m', label: '15分' },
+  { key: '30m', label: '30分' },
+  { key: '1h', label: '1時' },
+];
+
+const DAILY_RANGES = [
   { key: '1m', label: '1月' },
   { key: '3m', label: '3月' },
   { key: '6m', label: '6月' },
   { key: '1y', label: '1年' },
-  { key: '3y', label: '3年日線' },
-  { key: '2y', label: '2年週線' },
+  { key: '3y', label: '3年' },
+  { key: '2y', label: '週線' },
 ];
 
 const MA_CONFIGS = [
@@ -38,7 +46,7 @@ const MA_CONFIGS = [
 ] as const;
 
 function computeSmaPoints(candles: CandlePoint[], period: number) {
-  const result: { time: string; value: number }[] = [];
+  const result: { time: Time; value: number }[] = [];
   if (candles.length < period) return result;
   let sum = 0;
   for (let i = 0; i < candles.length; i++) {
@@ -46,7 +54,7 @@ function computeSmaPoints(candles: CandlePoint[], period: number) {
     if (i >= period) sum -= candles[i - period].close;
     if (i >= period - 1) {
       result.push({
-        time: candles[i].time,
+        time: candles[i].time as Time,
         value: Number((sum / period).toFixed(2)),
       });
     }
@@ -89,6 +97,8 @@ export const CandleChart: React.FC<CandleChartProps> = ({
     setSelectedMAs((prev) => ({ ...prev, [period]: !prev[period] }));
   };
 
+  const isIntraday = typeof candles[0]?.time === 'number';
+
   useEffect(() => {
     if (mode !== 'native' || !containerRef.current || candles.length === 0) return;
 
@@ -108,7 +118,12 @@ export const CandleChart: React.FC<CandleChartProps> = ({
         borderColor: '#334155',
         scaleMargins: { top: 0.1, bottom: 0.18 },
       },
-      timeScale: { borderColor: '#334155', timeVisible: false, rightOffset: showIchimoku ? 8 : 3 },
+      timeScale: {
+        borderColor: '#334155',
+        timeVisible: isIntraday,
+        secondsVisible: false,
+        rightOffset: showIchimoku ? 8 : 4,
+      },
       handleScroll: {
         mouseWheel: true,
         pressedMouseMove: true,
@@ -132,7 +147,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
 
     // 1. Background translucent clouds / tunnels FIRST (drawn behind candlesticks)
 
-    // (A) 一目均衡表 雲帶 (Ichimoku Kumo - extends 26 trading days right into the future)
+    // (A) 一目均衡表 雲帶 (Ichimoku Kumo - extends 26 bars right into the future)
     const ichimoku = technical.ichimoku;
     if (showIchimoku && ichimoku && ichimoku.cloud.length > 0) {
       const kumoSeries = chart.addCustomSeries(new BandCloudSeries(), {
@@ -162,7 +177,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
           lastValueVisible: false,
           title: '轉換線(9)',
         });
-        tenkanLine.setData(ichimoku.tenkan);
+        tenkanLine.setData(ichimoku.tenkan.map((p) => ({ time: p.time as Time, value: p.value })));
       }
       if (ichimoku.kijun.length > 0) {
         const kijunLine = chart.addLineSeries({
@@ -172,7 +187,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
           lastValueVisible: false,
           title: '基準線(26)',
         });
-        kijunLine.setData(ichimoku.kijun);
+        kijunLine.setData(ichimoku.kijun.map((p) => ({ time: p.time as Time, value: p.value })));
       }
     }
 
@@ -205,7 +220,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
         lastValueVisible: false,
         title: '布林中軌',
       });
-      middleLine.setData(bollingerSeries.map((b) => ({ time: b.time, value: b.middle })));
+      middleLine.setData(bollingerSeries.map((b) => ({ time: b.time as Time, value: b.middle })));
     }
 
     // (C) Vegas 維加斯隧道 (EMA 144/169 主隧道 + EMA 576/676 長隧道 + EMA 12 過濾線)
@@ -261,7 +276,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
           lastValueVisible: false,
           title: 'EMA12過濾',
         });
-        filterLine.setData(vegas.ema12);
+        filterLine.setData(vegas.ema12.map((p) => ({ time: p.time as Time, value: p.value })));
       }
     }
 
@@ -299,7 +314,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
           lastValueVisible: false,
           crosshairMarkerVisible: false,
         });
-        s.setData(line.points);
+        s.setData(line.points.map((p) => ({ time: p.time as Time, value: p.value })));
       }
     }
 
@@ -365,7 +380,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
 
     candleSeries.setData(
       candles.map((c) => ({
-        time: c.time,
+        time: c.time as Time,
         open: c.open,
         high: c.high,
         low: c.low,
@@ -429,7 +444,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
     });
     volumeSeries.setData(
       candles.map((c) => ({
-        time: c.time,
+        time: c.time as Time,
         value: c.volume,
         color:
           c.close >= c.open
@@ -442,7 +457,14 @@ export const CandleChart: React.FC<CandleChartProps> = ({
       }))
     );
 
-    chart.timeScale().fitContent();
+    if (isIntraday && candles.length > 105) {
+      chart.timeScale().setVisibleLogicalRange({
+        from: candles.length - 95,
+        to: candles.length + (showIchimoku ? 8 : 4),
+      });
+    } else {
+      chart.timeScale().fitContent();
+    }
     // 初始自動貼齊完成後解鎖價格軸 autoScale，讓使用者可直接上下＋左右自由移動 K 線
     const unlockPanRaf = requestAnimationFrame(() => {
       if (chartRef.current === chart) {
@@ -467,6 +489,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
     candles,
     technical,
     redUp,
+    isIntraday,
     showIchimoku,
     showEmaRibbon,
     showVegas,
@@ -483,7 +506,14 @@ export const CandleChart: React.FC<CandleChartProps> = ({
     const chart = chartRef.current;
     if (!chart) return;
     chart.priceScale('right').applyOptions({ autoScale: true });
-    chart.timeScale().fitContent();
+    if (isIntraday && candles.length > 105) {
+      chart.timeScale().setVisibleLogicalRange({
+        from: candles.length - 95,
+        to: candles.length + (showIchimoku ? 8 : 4),
+      });
+    } else {
+      chart.timeScale().fitContent();
+    }
     requestAnimationFrame(() => {
       if (chartRef.current === chart) {
         chart.priceScale('right').applyOptions({ autoScale: false });
@@ -505,20 +535,37 @@ export const CandleChart: React.FC<CandleChartProps> = ({
       {/* Row 1: Timeframe + Native/TV mode */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-800 bg-slate-900/75">
         <div className="flex flex-wrap items-center gap-1">
-          {mode === 'native' &&
-            RANGES.map((r) => (
-              <button
-                key={r.key}
-                onClick={() => onRangeChange(r.key)}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
-                  rangeKey === r.key
-                    ? 'bg-amber-500 text-slate-950 font-bold'
-                    : 'text-slate-300 hover:bg-slate-800'
-                }`}
-              >
-                {r.label}
-              </button>
-            ))}
+          {mode === 'native' && (
+            <>
+              {INTRADAY_RANGES.map((r) => (
+                <button
+                  key={r.key}
+                  onClick={() => onRangeChange(r.key)}
+                  className={`px-2 py-1 text-xs font-medium rounded-md transition-colors ${
+                    rangeKey === r.key
+                      ? 'bg-sky-500 text-slate-950 font-bold'
+                      : 'text-sky-200/85 hover:bg-slate-800'
+                  }`}
+                >
+                  {r.label}
+                </button>
+              ))}
+              <span className="h-3.5 w-px bg-slate-700/80 mx-1" aria-hidden="true" />
+              {DAILY_RANGES.map((r) => (
+                <button
+                  key={r.key}
+                  onClick={() => onRangeChange(r.key)}
+                  className={`px-2 py-1 text-xs font-medium rounded-md transition-colors ${
+                    rangeKey === r.key
+                      ? 'bg-amber-500 text-slate-950 font-bold'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5">

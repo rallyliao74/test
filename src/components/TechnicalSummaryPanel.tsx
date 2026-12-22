@@ -1,7 +1,7 @@
 import React from 'react';
 import { Cloud, GitMerge, Layers, ShieldCheck, Sparkles, TrendingUp, Waves } from 'lucide-react';
 import type { TechnicalSummary } from '../types';
-import { formatRawNumber, formatSigned, getRatingBadgeClass } from '../lib/format';
+import { formatCandleTime, formatRawNumber, formatSigned, getRatingBadgeClass } from '../lib/format';
 
 interface TechnicalSummaryPanelProps {
   technical: TechnicalSummary;
@@ -72,7 +72,7 @@ export const TechnicalSummaryPanel: React.FC<TechnicalSummaryPanelProps> = ({
       <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
           <div>
-            <h3 className="text-sm font-semibold text-slate-300">日線技術分析總評</h3>
+            <h3 className="text-sm font-semibold text-slate-300">技術分析總評（依所選 K 線週期即時演算）</h3>
             <p className="text-xs text-slate-500 mt-0.5">
               綜合移動平均線（MA5–MA200）、五大趨勢飄帶、神奇九轉、布林通道與震盪指標即時演算
             </p>
@@ -502,7 +502,7 @@ export const TechnicalSummaryPanel: React.FC<TechnicalSummaryPanelProps> = ({
                     <span className="font-mono text-slate-200">
                       最近：
                       <strong className="text-fuchsia-300">{td.lastNine.labelZh}</strong>（
-                      {td.lastNine.time} · 收 {formatRawNumber(td.lastNine.close)}）
+                      {formatCandleTime(td.lastNine.time)} · 收 {formatRawNumber(td.lastNine.close)}）
                     </span>
                   ) : (
                     <span className="text-slate-500">近期尚無完整 9 轉</span>

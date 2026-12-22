@@ -71,6 +71,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
   const [showEmaRibbon, setShowEmaRibbon] = useState(false);
   const [showVegas, setShowVegas] = useState(false);
   const [showSupertrend, setShowSupertrend] = useState(false);
+  const [showNxRibbon, setShowNxRibbon] = useState(false);
   const [showBollinger, setShowBollinger] = useState(true);
   const [showTd9, setShowTd9] = useState(true);
   const [tdDisplayMode, setTdDisplayMode] = useState<'moomoo' | 'all'>('moomoo');
@@ -283,6 +284,54 @@ export const CandleChart: React.FC<CandleChartProps> = ({
       }
     }
 
+    // (F) NX 黃藍梯子／飄帶 (黃長梯 A1=EMA(H,89)/B1=EMA(L,90) + 藍短梯 A=EMA(H,24)/B=EMA(L,23))
+    const nxSeriesData = technical.nxRibbon?.series || [];
+    if (showNxRibbon && nxSeriesData.length > 0) {
+      // 1. 黃色長週期飄帶 (先繪製在底層，對應 STICKLINE(A1>B1,A1,B1,0.5,0),COLORYELLOW)
+      const nxLongBand = chart.addCustomSeries(new BandCloudSeries(), {
+        positiveFill: 'rgba(250, 204, 21, 0.14)',
+        negativeFill: 'rgba(0, 0, 0, 0)',
+        positiveStroke: 'rgba(250, 204, 21, 0.92)',
+        negativeStroke: 'rgba(250, 204, 21, 0.7)',
+        strokeWidth: 1.1,
+        dashed: false,
+        breakOnFlip: false,
+        strokeMode: 'both',
+        fillStyle: 'ladder',
+        ladderColor: 'rgba(250, 204, 21, 0.42)',
+      });
+      nxLongBand.setData(
+        nxSeriesData.map((pt) => ({
+          time: pt.time as Time,
+          upper: pt.a1,
+          lower: pt.b1,
+          dir: pt.a1 > pt.b1 ? 1 : -1,
+        }))
+      );
+
+      // 2. 藍色短週期梯子 (疊在黃梯上層、K線下層，對應 STICKLINE(A>B,A,B,0.5,0),COLORFF9900 -> RGB #0099FF)
+      const nxShortBand = chart.addCustomSeries(new BandCloudSeries(), {
+        positiveFill: 'rgba(0, 153, 255, 0.16)',
+        negativeFill: 'rgba(0, 0, 0, 0)',
+        positiveStroke: 'rgba(56, 189, 248, 0.95)',
+        negativeStroke: 'rgba(56, 189, 248, 0.72)',
+        strokeWidth: 1.1,
+        dashed: false,
+        breakOnFlip: false,
+        strokeMode: 'both',
+        fillStyle: 'ladder',
+        ladderColor: 'rgba(0, 153, 255, 0.48)',
+      });
+      nxShortBand.setData(
+        nxSeriesData.map((pt) => ({
+          time: pt.time as Time,
+          upper: pt.a,
+          lower: pt.b,
+          dir: pt.a > pt.b ? 1 : -1,
+        }))
+      );
+    }
+
     // 2. Main Candlesticks + TD Sequential Markers
     const upColor = redUp ? '#ef4444' : '#10b981';
     const downColor = redUp ? '#10b981' : '#ef4444';
@@ -396,6 +445,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
     showEmaRibbon,
     showVegas,
     showSupertrend,
+    showNxRibbon,
     showBollinger,
     showTd9,
     tdDisplayMode,
@@ -410,6 +460,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
     : '';
 
   const vegasInsufficient = showVegas && (!technical.vegasTunnel || technical.vegasTunnel.tunnel1.length === 0);
+  const nxNeedsWarmup = showNxRibbon && candles.length > 0 && candles.length < 90;
 
   return (
     <div className="bg-slate-950/80 border border-slate-800 rounded-xl overflow-hidden">
@@ -505,6 +556,21 @@ export const CandleChart: React.FC<CandleChartProps> = ({
               超級趨勢
             </button>
             <button
+              onClick={() => setShowNxRibbon((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border transition-colors ${
+                showNxRibbon
+                  ? 'border-sky-400/70 bg-gradient-to-r from-sky-500/20 to-yellow-500/20 text-sky-100 font-semibold'
+                  : 'border-slate-700/80 text-slate-400 hover:text-slate-200'
+              }`}
+              title="藍短梯 EMA(H,24)/EMA(L,23) ＋ 黃長梯 EMA(H,89)/EMA(L,90)"
+            >
+              <span className="inline-flex items-center gap-0.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+                <span className="w-1.5 h-1.5 rounded-full bg-yellow-400" />
+              </span>
+              NX 黃藍梯子
+            </button>
+            <button
               onClick={() => setShowBollinger((v) => !v)}
               className={`px-2.5 py-1 rounded-md border transition-colors ${
                 showBollinger
@@ -566,6 +632,14 @@ export const CandleChart: React.FC<CandleChartProps> = ({
                 提示：Vegas 隧道需至少 169 根 K 棒，點此切換至 1 年或 3 年日線
               </button>
             )}
+            {!vegasInsufficient && nxNeedsWarmup && (
+              <button
+                onClick={() => onRangeChange('1y')}
+                className="ml-auto text-[11px] text-yellow-300 hover:underline"
+              >
+                提示：NX 黃長梯為 89/90 日 EMA，點此切換 6月／1年 日線以獲得完整暖機數值
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -595,6 +669,12 @@ export const CandleChart: React.FC<CandleChartProps> = ({
             {showSupertrend && (
               <span className="text-teal-300">
                 超級趨勢 (10,3)：單邊綠帶多頭移動停利／紅帶空頭壓力
+              </span>
+            )}
+            {showNxRibbon && (
+              <span className="text-sky-300">
+                NX 黃藍梯子：藍短梯 EMA(H24/L23) ＋{' '}
+                <span className="text-yellow-300">黃長梯 EMA(H89/L90)</span>
               </span>
             )}
             {showBollinger && (

@@ -29,6 +29,10 @@ export interface BandCloudOptions extends CustomSeriesOptions {
   breakOnFlip: boolean;
   /** 'both' draws upper & lower strokes; 'lowerOnly' strokes only the lower value (Supertrend stop line) */
   strokeMode: 'both' | 'lowerOnly';
+  /** 'cloud' fills continuous band; 'ladder' adds vertical STICKLINE-style rungs on positive segments */
+  fillStyle?: 'cloud' | 'ladder';
+  /** Optional vertical rung color when fillStyle is 'ladder' */
+  ladderColor?: string;
 }
 
 class BandCloudRenderer implements ICustomSeriesPaneRenderer {
@@ -98,14 +102,38 @@ class BandCloudRenderer implements ICustomSeriesPaneRenderer {
         const stroke = isPos ? opts.positiveStroke : opts.negativeStroke;
 
         // Fill polygon between previous and current bar
-        ctx.beginPath();
-        ctx.moveTo(x0, u0);
-        ctx.lineTo(x1, u1);
-        ctx.lineTo(x1, l1);
-        ctx.lineTo(x0, l0);
-        ctx.closePath();
-        ctx.fillStyle = fill;
-        ctx.fill();
+        if (fill && fill !== 'transparent' && fill !== 'rgba(0, 0, 0, 0)') {
+          ctx.beginPath();
+          ctx.moveTo(x0, u0);
+          ctx.lineTo(x1, u1);
+          ctx.lineTo(x1, l1);
+          ctx.lineTo(x0, l0);
+          ctx.closePath();
+          ctx.fillStyle = fill;
+          ctx.fill();
+        }
+
+        // Optional STICKLINE-style vertical ladder rungs (e.g. NX 黃藍梯子)
+        if (opts.fillStyle === 'ladder') {
+          const rungColor = opts.ladderColor || opts.positiveStroke;
+          const rungWidth = Math.max(1 * hRatio, Math.min(3.5 * hRatio, Math.abs(x1 - x0) * 0.42));
+          ctx.setLineDash([]);
+          ctx.strokeStyle = rungColor;
+          ctx.lineWidth = rungWidth;
+
+          if (i === from + 1 && pDir === 1) {
+            ctx.beginPath();
+            ctx.moveTo(x0, u0);
+            ctx.lineTo(x0, l0);
+            ctx.stroke();
+          }
+          if (cDir === 1) {
+            ctx.beginPath();
+            ctx.moveTo(x1, u1);
+            ctx.lineTo(x1, l1);
+            ctx.stroke();
+          }
+        }
 
         // Draw boundary strokes
         if (opts.strokeWidth > 0 && stroke) {
@@ -167,6 +195,8 @@ export class BandCloudSeries
       dashed: false,
       breakOnFlip: false,
       strokeMode: 'both',
+      fillStyle: 'cloud',
+      ladderColor: '',
       priceLineVisible: false,
       lastValueVisible: false,
     };

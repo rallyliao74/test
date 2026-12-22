@@ -1,5 +1,5 @@
 import React from 'react';
-import { Cloud, GitMerge, ShieldCheck, Sparkles, TrendingUp, Waves } from 'lucide-react';
+import { Cloud, GitMerge, Layers, ShieldCheck, Sparkles, TrendingUp, Waves } from 'lucide-react';
 import type { TechnicalSummary } from '../types';
 import { formatRawNumber, formatSigned, getRatingBadgeClass } from '../lib/format';
 
@@ -33,6 +33,7 @@ export const TechnicalSummaryPanel: React.FC<TechnicalSummaryPanelProps> = ({
     emaRibbon,
     vegasTunnel,
     supertrend,
+    nxRibbon,
   } = technical;
 
   const td = tdSequential?.summary;
@@ -41,6 +42,7 @@ export const TechnicalSummaryPanel: React.FC<TechnicalSummaryPanelProps> = ({
   const ribbon = emaRibbon?.summary;
   const vegas = vegasTunnel?.summary;
   const st = supertrend?.summary;
+  const nx = nxRibbon?.summary;
 
   const actionColor = (action: 'buy' | 'sell' | 'neutral') => {
     if (action === 'buy') return redUp ? 'text-rose-400' : 'text-emerald-400';
@@ -72,7 +74,7 @@ export const TechnicalSummaryPanel: React.FC<TechnicalSummaryPanelProps> = ({
           <div>
             <h3 className="text-sm font-semibold text-slate-300">日線技術分析總評</h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              綜合移動平均線（MA5–MA200）、四大趨勢飄帶、神奇九轉、布林通道與震盪指標即時演算
+              綜合移動平均線（MA5–MA200）、五大趨勢飄帶、神奇九轉、布林通道與震盪指標即時演算
             </p>
           </div>
           <span
@@ -356,6 +358,74 @@ export const TechnicalSummaryPanel: React.FC<TechnicalSummaryPanelProps> = ({
             </div>
           ) : (
             <div className="text-xs text-slate-500 py-3">K 線資料不足計算超級趨勢</div>
+          )}
+        </div>
+
+        {/* 5. NX 黃藍梯子／飄帶 */}
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 space-y-3 lg:col-span-2">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-bold text-white flex items-center gap-1.5">
+                <Layers className="w-4 h-4 text-sky-400" />
+                NX 黃藍梯子／飄帶 (短梯 H24/L23 · 長梯 H89/L90)
+              </h4>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                藍短梯 EMA(H,24)/EMA(L,23) 追蹤波段節奏，黃長梯 EMA(H,89)/EMA(L,90) 界定中長線大趨勢支撐壓力
+              </p>
+            </div>
+            {nx && (
+              <span
+                className={`px-2.5 py-1 rounded-lg border text-xs font-bold whitespace-nowrap ${actionBadge(
+                  nx.action
+                )}`}
+              >
+                {nx.actionZh}
+              </span>
+            )}
+          </div>
+          {nx ? (
+            <div className="space-y-2 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono tabular-nums">
+                <div className="bg-slate-950/70 border border-sky-500/25 rounded-lg p-2">
+                  <div className="text-[10px] font-sans text-sky-300">藍梯上軌 A · EMA(H,24)</div>
+                  <div className="text-white font-semibold mt-0.5">{formatRawNumber(nx.a)}</div>
+                </div>
+                <div className="bg-slate-950/70 border border-sky-500/25 rounded-lg p-2">
+                  <div className="text-[10px] font-sans text-sky-300">藍梯下軌 B · EMA(L,23)</div>
+                  <div className="text-white font-semibold mt-0.5">{formatRawNumber(nx.b)}</div>
+                </div>
+                <div className="bg-slate-950/70 border border-yellow-500/25 rounded-lg p-2">
+                  <div className="text-[10px] font-sans text-yellow-300">黃梯上軌 A1 · EMA(H,89)</div>
+                  <div className="text-white font-semibold mt-0.5">{formatRawNumber(nx.a1)}</div>
+                </div>
+                <div className="bg-slate-950/70 border border-yellow-500/25 rounded-lg p-2">
+                  <div className="text-[10px] font-sans text-yellow-300">黃梯下軌 B1 · EMA(L,90)</div>
+                  <div className="text-white font-semibold mt-0.5">{formatRawNumber(nx.b1)}</div>
+                </div>
+              </div>
+              <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="text-slate-100 font-medium">{nx.positionZh}</div>
+                  <div className="text-[11px] text-slate-400">{nx.arrangementZh}</div>
+                </div>
+                <div className="flex items-center gap-2 text-[11px]">
+                  <span
+                    className={`px-2 py-0.5 rounded border font-medium ${
+                      nx.blueAboveYellow
+                        ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
+                        : 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                    }`}
+                  >
+                    {nx.blueAboveYellow ? '藍梯在黃梯上方' : '藍梯在黃梯下方'}
+                  </span>
+                  {!nx.warmedUp && (
+                    <span className="text-yellow-300/90">（目前不足 90 根，建議切至 6月／1年 日線）</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="text-xs text-slate-500 py-3">K 線資料不足計算 NX 黃藍梯子</div>
           )}
         </div>
       </div>

@@ -794,6 +794,124 @@ export function computeSupertrend(candles, period = 10, mult = 3) {
   };
 }
 
+/**
+ * 通達信／富途標準遞迴 EMA(X, N)
+ * EMA[0] = X[0]；EMA[i] = (2 * X[i] + (N - 1) * EMA[i - 1]) / (N + 1)
+ */
+function calcRecursiveEMASeries(values, period) {
+  if (!Array.isArray(values) || values.length === 0) return [];
+  const k = 2 / (period + 1);
+  const out = new Array(values.length);
+  let ema = values[0];
+  out[0] = ema;
+  for (let i = 1; i < values.length; i++) {
+    ema = values[i] * k + ema * (1 - k);
+    out[i] = ema;
+  }
+  return out;
+}
+
+/**
+ * 7. NX 黃藍梯子／飄帶 (主圖雙層梯子指標)
+ * - 藍短梯：A = EMA(H, 24), B = EMA(L, 23)，A > B 時繪製亮藍梯子 (#0099FF / 通達信 COLORFF9900)
+ * - 黃長梯：A1 = EMA(H, 89), B1 = EMA(L, 90)，A1 > B1 時繪製亮黃飄帶 (#FACC15 / COLORYELLOW)
+ */
+export function computeNxRibbon(candles) {
+  if (!Array.isArray(candles) || candles.length < 2) {
+    return { series: [], summary: null };
+  }
+
+  const highs = candles.map((c) => c.high);
+  const lows = candles.map((c) => c.low);
+
+  const aSeries = calcRecursiveEMASeries(highs, 24);
+  const bSeries = calcRecursiveEMASeries(lows, 23);
+  const a1Series = calcRecursiveEMASeries(highs, 89);
+  const b1Series = calcRecursiveEMASeries(lows, 90);
+
+  const series = candles.map((c, i) => ({
+    time: c.time,
+    a: round(aSeries[i]),
+    b: round(bSeries[i]),
+    a1: round(a1Series[i]),
+    b1: round(b1Series[i]),
+  }));
+
+  const latest = series[series.length - 1];
+  const latestClose = candles[candles.length - 1].close;
+  const shortMid = (latest.a + latest.b) / 2;
+  const longMid = (latest.a1 + latest.b1) / 2;
+  const shortUpper = Math.max(latest.a, latest.b);
+  const shortLower = Math.min(latest.a, latest.b);
+  const longUpper = Math.max(latest.a1, latest.b1);
+  const longLower = Math.min(latest.a1, latest.b1);
+
+  const blueAboveYellow = shortMid > longMid;
+  const blueClearAboveYellow = shortLower > longUpper;
+  const blueClearBelowYellow = shortUpper < longLower;
+  const shortFillActive = latest.a > latest.b;
+  const longFillActive = latest.a1 > latest.b1;
+  const warmedUp = candles.length >= 90;
+
+  let arrangementZh = '藍梯與黃梯交纏（多空趨勢轉換區）';
+  if (blueClearAboveYellow) {
+    arrangementZh = '藍梯完全位於黃梯上方（標準多頭雙梯排列）';
+  } else if (blueAboveYellow) {
+    arrangementZh = '藍梯中軸站上黃梯（偏多結構形成中）';
+  } else if (blueClearBelowYellow) {
+    arrangementZh = '藍梯完全位於黃梯下方（標準空頭雙梯壓制）';
+  } else {
+    arrangementZh = '藍梯中軸落於黃梯下方（偏空反壓結構）';
+  }
+
+  let positionZh = '股價位於雙梯區間內（支撐與壓力拉鋸震盪）';
+  let action = 'neutral';
+  let actionZh = '雙梯交纏震盪';
+
+  if (blueAboveYellow && latestClose > shortUpper) {
+    positionZh = '股價穩站藍梯上緣上方，且藍在黃上（多頭主升波段）';
+    action = 'buy';
+    actionZh = '藍在黃上多頭';
+  } else if (blueAboveYellow && latestClose >= longLower) {
+    positionZh =
+      latestClose >= shortLower
+        ? '股價回踩藍色短週期梯子區間（強勢回測支撐觀察）'
+        : '股價回踩黃色長週期飄帶支撐（波段防守觀察點）';
+    action = 'buy';
+    actionZh = '回踩梯子支撐';
+  } else if (!blueAboveYellow && latestClose < shortLower) {
+    positionZh = '股價跌破藍梯下緣，且藍在黃下（空頭弱勢壓制）';
+    action = 'sell';
+    actionZh = '藍在黃下空頭';
+  } else if (latestClose < longLower) {
+    positionZh = '股價跌破黃色長週期飄帶下緣（中長線轉弱反壓）';
+    action = 'sell';
+    actionZh = '跌破黃梯轉弱';
+  } else if (!blueAboveYellow && latestClose > longUpper) {
+    positionZh = '股價反彈突破黃梯上緣（留意空翻多結構轉換）';
+    action = 'neutral';
+    actionZh = '反彈挑戰黃梯';
+  }
+
+  return {
+    series,
+    summary: {
+      a: latest.a,
+      b: latest.b,
+      a1: latest.a1,
+      b1: latest.b1,
+      shortFillActive,
+      longFillActive,
+      blueAboveYellow,
+      warmedUp,
+      arrangementZh,
+      positionZh,
+      action,
+      actionZh,
+    },
+  };
+}
+
 function scoreToRating(buy, sell, total) {
   if (total === 0) return { code: 'neutral', labelZh: '中立', score: 0 };
   const diffRatio = (buy - sell) / total;
@@ -859,6 +977,7 @@ export function computeTechnicalSummary(candles) {
       emaRibbon: { lines: [], summary: null },
       vegasTunnel: { ema12: [], tunnel1: [], tunnel2: [], summary: null },
       supertrend: { series: [], summary: null },
+      nxRibbon: { series: [], summary: null },
     };
   }
 
@@ -904,6 +1023,7 @@ export function computeTechnicalSummary(candles) {
   const emaRibbon = computeEmaRibbon(candles);
   const vegasTunnel = computeVegasTunnel(candles);
   const supertrend = computeSupertrend(candles, 10, 3);
+  const nxRibbon = computeNxRibbon(candles);
 
   // 3. Oscillators & Trend Signal Table
   const oscillators = [];
@@ -976,6 +1096,15 @@ export function computeTechnicalSummary(candles) {
       vegasTunnel.summary.ema144,
       vegasTunnel.summary.action,
       vegasTunnel.summary.actionZh
+    );
+  }
+
+  if (nxRibbon.summary) {
+    pushOsc(
+      'NX 黃藍梯子 (24/23 · 89/90)',
+      nxRibbon.summary.a,
+      nxRibbon.summary.action,
+      nxRibbon.summary.actionZh
     );
   }
 
@@ -1080,5 +1209,6 @@ export function computeTechnicalSummary(candles) {
     emaRibbon,
     vegasTunnel,
     supertrend,
+    nxRibbon,
   };
 }

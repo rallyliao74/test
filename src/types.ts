@@ -201,6 +201,34 @@ export interface SupertrendData {
   } | null;
 }
 
+export interface NxRibbonPoint {
+  time: string;
+  a: number;
+  b: number;
+  a1: number;
+  b1: number;
+}
+
+export interface NxRibbonSummary {
+  a: number;
+  b: number;
+  a1: number;
+  b1: number;
+  shortFillActive: boolean;
+  longFillActive: boolean;
+  blueAboveYellow: boolean;
+  warmedUp: boolean;
+  arrangementZh: string;
+  positionZh: string;
+  action: 'buy' | 'sell' | 'neutral';
+  actionZh: string;
+}
+
+export interface NxRibbonData {
+  series: NxRibbonPoint[];
+  summary: NxRibbonSummary | null;
+}
+
 export interface TechnicalSummary {
   overall: TechnicalRating & { buy: number; neutral: number; sell: number };
   movingAveragesSummary: { code: string; labelZh: string; buy: number; sell: number };
@@ -231,6 +259,7 @@ export interface TechnicalSummary {
   emaRibbon?: EmaRibbonData;
   vegasTunnel?: VegasTunnelData;
   supertrend?: SupertrendData;
+  nxRibbon?: NxRibbonData;
 }
 
 export interface InstrumentDetail extends InstrumentOverview {

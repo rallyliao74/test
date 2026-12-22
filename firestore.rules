@@ -1,0 +1,173 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection watchlists (ID: auto) -> fields: ownerId: string (required, immutable, <=128), symbol: string (required, 3..32, regex), market: string (required, TW|US|FX), nameZh: string (required, 1..80), note: string (optional, <=300), createdAt: string (required, immutable, 10..40)
+// - Collection holdings (ID: auto) -> fields: ownerId: string (required, immutable, <=128), symbol: string (required, 3..32, regex), market: string (required, TW|US), nameZh: string (required, 1..80), shares: number (required, >0 && <=1e9), avgCost: number (required, >0 && <=1e8), currency: string (required, TWD|USD), note: string (optional, <=300), updatedAt: string (required, 10..40)
+// - Collection alerts (ID: auto) -> fields: ownerId: string (required, immutable, <=128), symbol: string (required, 3..32, regex), market: string (required, TW|US|FX), nameZh: string (required, 1..80), condition: string (required, above|below), targetPrice: number (required, >0 && <=1e8), note: string (optional, <=200), active: bool (required), createdAt: string (required, immutable, 10..40)
+// - Collection marketNotes (ID: auto) -> fields: ownerId: string (required, immutable, <=128), symbol: string (required, 1..32, regex), title: string (required, 1..120), content: string (required, 1..2000), sentiment: string (required, bullish|neutral|bearish), eventDate: string (optional, <=20), createdAt: string (required, immutable, 10..40)
+//
+// Access Matrix:
+// - watchlists: get/list: owner (resource.data.ownerId == request.auth.uid); create: owner (request.resource.data.ownerId == request.auth.uid); update: owner (immutable: ownerId, createdAt); delete: owner
+// - holdings: get/list: owner (resource.data.ownerId == request.auth.uid); create: owner (request.resource.data.ownerId == request.auth.uid); update: owner (immutable: ownerId); delete: owner
+// - alerts: get/list: owner (resource.data.ownerId == request.auth.uid); create: owner (request.resource.data.ownerId == request.auth.uid); update: owner (immutable: ownerId, createdAt); delete: owner
+// - marketNotes: get/list: owner (resource.data.ownerId == request.auth.uid); create: owner (request.resource.data.ownerId == request.auth.uid); update: owner (immutable: ownerId, createdAt); delete: owner
+// - All other paths: deny all
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidOwnerId(uid) {
+      return uid is string && uid.size() >= 1 && uid.size() <= 128;
+    }
+
+    function isValidCanonicalSymbol(sym) {
+      return sym is string
+        && sym.size() >= 3
+        && sym.size() <= 32
+        && sym.matches('^[A-Z]+:[A-Z0-9._^-]+$');
+    }
+
+    function isValidNoteSymbol(sym) {
+      return sym is string
+        && sym.size() >= 1
+        && sym.size() <= 32
+        && sym.matches('^[A-Z0-9:._^-]+$');
+    }
+
+    function isValidIsoTimestamp(ts) {
+      return ts is string && ts.size() >= 10 && ts.size() <= 40;
+    }
+
+    function isValidWatchlistItem(data) {
+      return data.keys().hasAll(['ownerId', 'symbol', 'market', 'nameZh', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'symbol', 'market', 'nameZh', 'note', 'createdAt'])
+        && isValidOwnerId(data.ownerId)
+        && isValidCanonicalSymbol(data.symbol)
+        && data.market is string
+        && data.market in ['TW', 'US', 'FX']
+        && data.nameZh is string
+        && data.nameZh.size() >= 1
+        && data.nameZh.size() <= 80
+        && (!('note' in data) || (data.note is string && data.note.size() <= 300))
+        && isValidIsoTimestamp(data.createdAt);
+    }
+
+    function isValidHolding(data) {
+      return data.keys().hasAll(['ownerId', 'symbol', 'market', 'nameZh', 'shares', 'avgCost', 'currency', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'symbol', 'market', 'nameZh', 'shares', 'avgCost', 'currency', 'note', 'updatedAt'])
+        && isValidOwnerId(data.ownerId)
+        && isValidCanonicalSymbol(data.symbol)
+        && data.market is string
+        && data.market in ['TW', 'US']
+        && data.nameZh is string
+        && data.nameZh.size() >= 1
+        && data.nameZh.size() <= 80
+        && data.shares is number
+        && data.shares > 0
+        && data.shares <= 1000000000
+        && data.avgCost is number
+        && data.avgCost > 0
+        && data.avgCost <= 100000000
+        && data.currency is string
+        && data.currency in ['TWD', 'USD']
+        && (!('note' in data) || (data.note is string && data.note.size() <= 300))
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidAlert(data) {
+      return data.keys().hasAll(['ownerId', 'symbol', 'market', 'nameZh', 'condition', 'targetPrice', 'active', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'symbol', 'market', 'nameZh', 'condition', 'targetPrice', 'note', 'active', 'createdAt'])
+        && isValidOwnerId(data.ownerId)
+        && isValidCanonicalSymbol(data.symbol)
+        && data.market is string
+        && data.market in ['TW', 'US', 'FX']
+        && data.nameZh is string
+        && data.nameZh.size() >= 1
+        && data.nameZh.size() <= 80
+        && data.condition is string
+        && data.condition in ['above', 'below']
+        && data.targetPrice is number
+        && data.targetPrice > 0
+        && data.targetPrice <= 100000000
+        && (!('note' in data) || (data.note is string && data.note.size() <= 200))
+        && data.active is bool
+        && isValidIsoTimestamp(data.createdAt);
+    }
+
+    function isValidMarketNote(data) {
+      return data.keys().hasAll(['ownerId', 'symbol', 'title', 'content', 'sentiment', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'symbol', 'title', 'content', 'sentiment', 'eventDate', 'createdAt'])
+        && isValidOwnerId(data.ownerId)
+        && isValidNoteSymbol(data.symbol)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.content is string
+        && data.content.size() >= 1
+        && data.content.size() <= 2000
+        && data.sentiment is string
+        && data.sentiment in ['bullish', 'neutral', 'bearish']
+        && (!('eventDate' in data) || (data.eventDate is string && data.eventDate.size() <= 20))
+        && isValidIsoTimestamp(data.createdAt);
+    }
+
+    match /watchlists/{itemId} {
+      allow get, list: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidWatchlistItem(request.resource.data);
+      allow update: if isDocOwner()
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidWatchlistItem(request.resource.data);
+      allow delete: if isDocOwner();
+    }
+
+    match /holdings/{holdingId} {
+      allow get, list: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidHolding(request.resource.data);
+      allow update: if isDocOwner()
+        && areImmutableFieldsUnchanged(['ownerId'])
+        && isValidHolding(request.resource.data);
+      allow delete: if isDocOwner();
+    }
+
+    match /alerts/{alertId} {
+      allow get, list: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidAlert(request.resource.data);
+      allow update: if isDocOwner()
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidAlert(request.resource.data);
+      allow delete: if isDocOwner();
+    }
+
+    match /marketNotes/{noteId} {
+      allow get, list: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidMarketNote(request.resource.data);
+      allow update: if isDocOwner()
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidMarketNote(request.resource.data);
+      allow delete: if isDocOwner();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,71 @@
+import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildEconomicAndEarningsCalendar } from './server/catalog.js';
+import {
+  getInstrumentDetail,
+  getMarketOverview,
+  searchInstruments,
+} from './server/marketData.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+app.use(express.json());
+
+app.get('/api/health', (_req, res) => {
+  res.json({ status: 'ok', time: new Date().toISOString() });
+});
+
+app.get('/api/markets/overview', async (_req, res) => {
+  try {
+    const data = await getMarketOverview();
+    res.json(data);
+  } catch (err) {
+    console.error('Overview error:', err);
+    res.status(500).json({ error: '無法取得市場總覽資料，請稍後再試。' });
+  }
+});
+
+app.get('/api/markets/search', async (req, res) => {
+  try {
+    const q = String(req.query.q || '');
+    const results = await searchInstruments(q);
+    res.json({ results });
+  } catch (err) {
+    console.error('Search error:', err);
+    res.status(500).json({ error: '搜尋標的失敗。' });
+  }
+});
+
+app.get('/api/instruments/:symbol', async (req, res) => {
+  try {
+    const symbol = decodeURIComponent(req.params.symbol);
+    const range = String(req.query.range || '6m');
+    const detail = await getInstrumentDetail(symbol, range);
+    res.json(detail);
+  } catch (err) {
+    console.error('Instrument detail error:', err);
+    res.status(500).json({ error: '無法載入該標的詳細資料。' });
+  }
+});
+
+app.get('/api/calendar', (_req, res) => {
+  res.json({ events: buildEconomicAndEarningsCalendar() });
+});
+
+const distDir = path.join(__dirname, 'dist');
+app.use(express.static(distDir));
+
+app.get('*', (req, res, next) => {
+  if (req.path.startsWith('/api/')) return next();
+  res.sendFile(path.join(distDir, 'index.html'));
+});
+
+const port = Number(process.env.PORT) || 8080;
+const host = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
+
+app.listen(port, host, () => {
+  console.log(`Server listening at http://localhost:${port}`);
+});

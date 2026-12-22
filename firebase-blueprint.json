@@ -1,0 +1,209 @@
+{
+  "entities": {
+    "WatchlistItem": {
+      "title": "自選股項目",
+      "description": "使用者追蹤的台股或美股標的",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "maxLength": 128
+        },
+        "symbol": {
+          "type": "string",
+          "description": "標準化標的代碼，例如 TW:2330 或 US:NVDA",
+          "maxLength": 32,
+          "pattern": "^[A-Z]+:[A-Z0-9.^_-]+$"
+        },
+        "market": {
+          "type": "string",
+          "description": "市場別 (TW 或 US)",
+          "maxLength": 10
+        },
+        "nameZh": {
+          "type": "string",
+          "description": "繁體中文名稱",
+          "maxLength": 80
+        },
+        "note": {
+          "type": "string",
+          "description": "自訂備註",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601 建立時間",
+          "maxLength": 40
+        }
+      },
+      "required": ["ownerId", "symbol", "market", "nameZh", "createdAt"]
+    },
+    "PortfolioHolding": {
+      "title": "投資組合持倉",
+      "description": "使用者的台股或美股持股成本與股數",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "maxLength": 128
+        },
+        "symbol": {
+          "type": "string",
+          "description": "標準化標的代碼",
+          "maxLength": 32,
+          "pattern": "^[A-Z]+:[A-Z0-9.^_-]+$"
+        },
+        "market": {
+          "type": "string",
+          "description": "市場別 (TW 或 US)",
+          "maxLength": 10
+        },
+        "nameZh": {
+          "type": "string",
+          "description": "繁體中文名稱",
+          "maxLength": 80
+        },
+        "shares": {
+          "type": "number",
+          "description": "持有股數（大於 0）"
+        },
+        "avgCost": {
+          "type": "number",
+          "description": "平均買入成本（大於 0）"
+        },
+        "currency": {
+          "type": "string",
+          "description": "計價幣別 (TWD 或 USD)",
+          "maxLength": 8
+        },
+        "note": {
+          "type": "string",
+          "description": "持股筆記",
+          "maxLength": 300
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO 8601 更新時間",
+          "maxLength": 40
+        }
+      },
+      "required": ["ownerId", "symbol", "market", "nameZh", "shares", "avgCost", "currency", "updatedAt"]
+    },
+    "PriceAlert": {
+      "title": "價格警示",
+      "description": "使用者設定的台美股到價提醒條件",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "maxLength": 128
+        },
+        "symbol": {
+          "type": "string",
+          "description": "標準化標的代碼",
+          "maxLength": 32,
+          "pattern": "^[A-Z]+:[A-Z0-9.^_-]+$"
+        },
+        "market": {
+          "type": "string",
+          "description": "市場別 (TW 或 US)",
+          "maxLength": 10
+        },
+        "nameZh": {
+          "type": "string",
+          "description": "繁體中文名稱",
+          "maxLength": 80
+        },
+        "condition": {
+          "type": "string",
+          "description": "觸發條件 (above 或 below)",
+          "maxLength": 16
+        },
+        "targetPrice": {
+          "type": "number",
+          "description": "目標價（大於 0）"
+        },
+        "note": {
+          "type": "string",
+          "description": "警示備註",
+          "maxLength": 200
+        },
+        "active": {
+          "type": "boolean",
+          "description": "是否啟用中"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601 建立時間",
+          "maxLength": 40
+        }
+      },
+      "required": ["ownerId", "symbol", "market", "nameZh", "condition", "targetPrice", "active", "createdAt"]
+    },
+    "MarketNote": {
+      "title": "個人投資研究筆記與事件提醒",
+      "description": "使用者針對標的或財經日曆建立的研究筆記",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "maxLength": 128
+        },
+        "symbol": {
+          "type": "string",
+          "description": "關聯標的代碼或 MACRO",
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9:.^_-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "筆記或事件標題",
+          "maxLength": 120
+        },
+        "content": {
+          "type": "string",
+          "description": "研究內容與交易計畫",
+          "maxLength": 2000
+        },
+        "sentiment": {
+          "type": "string",
+          "description": "觀點偏向 (bullish / neutral / bearish)",
+          "maxLength": 16
+        },
+        "eventDate": {
+          "type": "string",
+          "description": "關聯日期 YYYY-MM-DD",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601 建立時間",
+          "maxLength": 40
+        }
+      },
+      "required": ["ownerId", "symbol", "title", "content", "sentiment", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/watchlists/{itemId}": {
+      "schema": "WatchlistItem",
+      "description": "使用者個人自選股清單（依 ownerId 隔離）"
+    },
+    "/holdings/{holdingId}": {
+      "schema": "PortfolioHolding",
+      "description": "使用者個人台美股投資組合持倉（依 ownerId 隔離）"
+    },
+    "/alerts/{alertId}": {
+      "schema": "PriceAlert",
+      "description": "使用者個人到價警示清單（依 ownerId 隔離）"
+    },
+    "/marketNotes/{noteId}": {
+      "schema": "MarketNote",
+      "description": "使用者個人研究筆記與財經事件備忘（依 ownerId 隔離）"
+    }
+  }
+}

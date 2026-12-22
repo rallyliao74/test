@@ -78,6 +78,54 @@ export interface PivotRow {
   r3: number | null;
 }
 
+export interface BollingerPoint {
+  time: string;
+  upper: number;
+  middle: number;
+  lower: number;
+  bandwidth: number;
+  percentB: number;
+}
+
+export interface BollingerSummary {
+  period: number;
+  multiplier: number;
+  close: number;
+  upper: number;
+  middle: number;
+  lower: number;
+  bandwidth: number;
+  percentB: number;
+  positionCode: string;
+  positionZh: string;
+  isSqueeze: boolean;
+  squeezeNoteZh: string;
+  action: 'buy' | 'sell' | 'neutral';
+  actionZh: string;
+}
+
+export interface TdSequentialPoint {
+  time: string;
+  type: 'up' | 'down';
+  count: number;
+  close: number;
+}
+
+export interface TdSequentialSummary {
+  currentType: 'up' | 'down' | 'none';
+  currentCount: number;
+  shortTagZh: string;
+  statusZh: string;
+  action: 'buy' | 'sell' | 'neutral';
+  actionZh: string;
+  lastNine: {
+    type: 'up' | 'down';
+    labelZh: string;
+    time: string;
+    close: number;
+  } | null;
+}
+
 export interface TechnicalSummary {
   overall: TechnicalRating & { buy: number; neutral: number; sell: number };
   movingAveragesSummary: { code: string; labelZh: string; buy: number; sell: number };
@@ -95,6 +143,14 @@ export interface TechnicalSummary {
     fibonacci: PivotRow;
     camarilla: PivotRow;
   } | null;
+  bollinger?: {
+    series: BollingerPoint[];
+    summary: BollingerSummary | null;
+  };
+  tdSequential?: {
+    series: TdSequentialPoint[];
+    summary: TdSequentialSummary | null;
+  };
 }
 
 export interface InstrumentDetail extends InstrumentOverview {
@@ -190,6 +246,11 @@ export interface ScreenerRow {
   return3m: number | null;
   distFrom52wHighPct: number | null;
   rsi14: number | null;
+  tdType?: 'up' | 'down' | 'none';
+  tdCount?: number;
+  tdTagZh?: string;
+  bollPercentB?: number | null;
+  bollPositionZh?: string;
   technicalCode: 'strong_buy' | 'buy' | 'neutral' | 'sell' | 'strong_sell';
   technicalLabelZh: string;
   dataSource: string;

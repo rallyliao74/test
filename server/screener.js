@@ -214,6 +214,11 @@ async function fetchTwseLiveScreenerRows() {
       return3m: null,
       distFrom52wHighPct: null,
       rsi14: rsiProxy,
+      tdType: 'none',
+      tdCount: 0,
+      tdTagZh: '—',
+      bollPercentB: null,
+      bollPositionZh: '—',
       technicalCode: techCode,
       technicalLabelZh: techLabelZh,
       dataSource: 'twse',
@@ -265,6 +270,8 @@ export async function getScreenerUniverse() {
         (candles.length ? Math.max(...candles.map((c) => c.high)) : detail.quote.price);
       const distFrom52wHighPct =
         high52 > 0 ? Number((((detail.quote.price - high52) / high52) * 100).toFixed(2)) : null;
+      const td = detail.technical?.tdSequential?.summary;
+      const boll = detail.technical?.bollinger?.summary;
 
       return {
         symbol: u.symbol,
@@ -289,6 +296,11 @@ export async function getScreenerUniverse() {
         return3m: calcReturnPct(candles, 63),
         distFrom52wHighPct,
         rsi14: extractRsi(detail.technical),
+        tdType: td?.currentType || 'none',
+        tdCount: td?.currentCount || 0,
+        tdTagZh: td?.shortTagZh || '—',
+        bollPercentB: boll ? Number((boll.percentB * 100).toFixed(1)) : null,
+        bollPositionZh: boll?.actionZh || '—',
         technicalCode: detail.technical.overall.code,
         technicalLabelZh: detail.technical.overall.labelZh,
         dataSource: detail.quote.dataSource,
@@ -297,7 +309,7 @@ export async function getScreenerUniverse() {
     }),
   ]);
 
-  // 2. Enrich featured TW catalog stocks with real 1M/3M return, RSI, 52W distance & technical rating
+  // 2. Enrich featured TW catalog stocks with real 1M/3M return, RSI, TD9, Bollinger & technical rating
   const twCatalog = INSTRUMENT_CATALOG.filter((i) => i.market === 'TW' && i.category !== 'index');
   const twFeaturedEnriched = await runPool(twCatalog, 6, async (item) => {
     const detail = await getInstrumentDetail(item.symbol, '6m');
@@ -309,6 +321,8 @@ export async function getScreenerUniverse() {
       (candles.length ? Math.max(...candles.map((c) => c.high)) : detail.quote.price);
     const distFrom52wHighPct =
       high52 > 0 ? Number((((detail.quote.price - high52) / high52) * 100).toFixed(2)) : null;
+    const td = detail.technical?.tdSequential?.summary;
+    const boll = detail.technical?.bollinger?.summary;
 
     return {
       symbol: item.symbol,
@@ -333,6 +347,11 @@ export async function getScreenerUniverse() {
       return3m: calcReturnPct(candles, 63),
       distFrom52wHighPct,
       rsi14: extractRsi(detail.technical),
+      tdType: td?.currentType || 'none',
+      tdCount: td?.currentCount || 0,
+      tdTagZh: td?.shortTagZh || '—',
+      bollPercentB: boll ? Number((boll.percentB * 100).toFixed(1)) : null,
+      bollPositionZh: boll?.actionZh || '—',
       technicalCode: detail.technical.overall.code,
       technicalLabelZh: detail.technical.overall.labelZh,
       dataSource: detail.quote.dataSource,

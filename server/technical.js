@@ -133,6 +133,219 @@ function calcATR(candles, period = 14) {
   return recent.reduce((acc, v) => acc + v, 0) / recent.length;
 }
 
+/**
+ * 布林通道 (Bollinger Bands, default period=20, multiplier=2)
+ */
+export function computeBollingerBands(candles, period = 20, mult = 2) {
+  if (!Array.isArray(candles) || candles.length < period) {
+    return { series: [], summary: null };
+  }
+
+  const series = [];
+  for (let i = period - 1; i < candles.length; i++) {
+    let sum = 0;
+    for (let j = i - period + 1; j <= i; j++) {
+      sum += candles[j].close;
+    }
+    const middle = sum / period;
+    let sqDiffSum = 0;
+    for (let j = i - period + 1; j <= i; j++) {
+      const diff = candles[j].close - middle;
+      sqDiffSum += diff * diff;
+    }
+    const std = Math.sqrt(sqDiffSum / period);
+    const upper = middle + mult * std;
+    const lower = middle - mult * std;
+    const close = candles[i].close;
+    const bandwidth = middle > 0 ? ((upper - lower) / middle) * 100 : 0;
+    const percentB = upper !== lower ? (close - lower) / (upper - lower) : 0.5;
+
+    series.push({
+      time: candles[i].time,
+      upper: round(upper),
+      middle: round(middle),
+      lower: round(lower),
+      bandwidth: round(bandwidth, 2),
+      percentB: round(percentB, 3),
+    });
+  }
+
+  const latest = series[series.length - 1];
+  const latestClose = candles[candles.length - 1].close;
+  const recentBandwidths = series.slice(-20).map((s) => s.bandwidth);
+  const avgBw =
+    recentBandwidths.reduce((acc, v) => acc + v, 0) / Math.max(1, recentBandwidths.length);
+
+  let positionCode = 'middle_upper';
+  let positionZh = '中軌之上（多方區間）';
+  let action = 'neutral';
+  let actionZh = '中立';
+
+  if (latest.percentB >= 1) {
+    positionCode = 'above_upper';
+    positionZh = '突破上軌（強勢／留意短線過熱）';
+    action = 'sell';
+    actionZh = '觸及上軌／超買';
+  } else if (latest.percentB >= 0.85) {
+    positionCode = 'near_upper';
+    positionZh = '貼近上軌（多頭強勢）';
+    action = 'buy';
+    actionZh = '偏多強勢';
+  } else if (latest.percentB <= 0) {
+    positionCode = 'below_lower';
+    positionZh = '跌破下軌（超賣／留意止跌反彈）';
+    action = 'buy';
+    actionZh = '觸及下軌／超賣';
+  } else if (latest.percentB <= 0.15) {
+    positionCode = 'near_lower';
+    positionZh = '貼近下軌（空方弱勢）';
+    action = 'sell';
+    actionZh = '偏空弱勢';
+  } else if (latest.percentB >= 0.5) {
+    positionCode = 'middle_upper';
+    positionZh = '站上中軌（多頭格局）';
+    action = 'buy';
+    actionZh = '買進';
+  } else {
+    positionCode = 'middle_lower';
+    positionZh = '位於中軌下方（空頭格局）';
+    action = 'sell';
+    actionZh = '賣出';
+  }
+
+  const isSqueeze = latest.bandwidth <= Math.min(8, avgBw * 0.78);
+
+  return {
+    series,
+    summary: {
+      period,
+      multiplier: mult,
+      close: latestClose,
+      upper: latest.upper,
+      middle: latest.middle,
+      lower: latest.lower,
+      bandwidth: latest.bandwidth,
+      percentB: latest.percentB,
+      positionCode,
+      positionZh,
+      isSqueeze,
+      squeezeNoteZh: isSqueeze
+        ? '布林帶寬收斂壓縮中，近期留意方向性變盤突破'
+        : latest.bandwidth > avgBw * 1.25
+          ? '布林開口放大中，趨勢波動加劇'
+          : '通道寬度處於正常波動區間',
+      action,
+      actionZh,
+    },
+  };
+}
+
+/**
+ * 神奇九轉 (TD Sequential 9-Count Setup)
+ * - 上漲序列（高1~高9）：close[i] > close[i - 4]
+ * - 下跌序列（低1~低9）：close[i] < close[i - 4]
+ * 計數滿 9 後完成一次九轉結構，下一根重新從 1 計算
+ */
+export function computeTdSequential(candles) {
+  if (!Array.isArray(candles) || candles.length < 5) {
+    return { series: [], summary: null };
+  }
+
+  const series = [];
+  let upCount = 0;
+  let downCount = 0;
+  let lastNine = null;
+
+  for (let i = 4; i < candles.length; i++) {
+    const cur = candles[i];
+    const ref4 = candles[i - 4];
+
+    if (cur.close > ref4.close) {
+      downCount = 0;
+      upCount = upCount >= 9 ? 1 : upCount + 1;
+      const point = { time: cur.time, type: 'up', count: upCount, close: cur.close };
+      series.push(point);
+      if (upCount === 9) {
+        lastNine = { type: 'up', labelZh: '高 9', time: cur.time, close: cur.close };
+      }
+    } else if (cur.close < ref4.close) {
+      upCount = 0;
+      downCount = downCount >= 9 ? 1 : downCount + 1;
+      const point = { time: cur.time, type: 'down', count: downCount, close: cur.close };
+      series.push(point);
+      if (downCount === 9) {
+        lastNine = { type: 'down', labelZh: '低 9', time: cur.time, close: cur.close };
+      }
+    } else {
+      upCount = 0;
+      downCount = 0;
+    }
+  }
+
+  const latestCandle = candles[candles.length - 1];
+  const latestPoint = series.length && series[series.length - 1].time === latestCandle.time
+    ? series[series.length - 1]
+    : null;
+
+  let currentType = 'none';
+  let currentCount = 0;
+  let statusZh = '目前無連續九轉序列';
+  let action = 'neutral';
+  let actionZh = '中立';
+
+  if (latestPoint) {
+    currentType = latestPoint.type;
+    currentCount = latestPoint.count;
+    if (currentType === 'up') {
+      if (currentCount === 9) {
+        statusZh = '已觸發【高 9】上漲衰竭轉折警示';
+        action = 'sell';
+        actionZh = '高 9 賣出警示';
+      } else if (currentCount >= 7) {
+        statusZh = `上漲結構 高 ${currentCount}（逼近高 9，留意短線獲利調節）`;
+        action = 'neutral';
+        actionZh = `高 ${currentCount} 接近轉折`;
+      } else {
+        statusZh = `上漲結構 高 ${currentCount}（多頭延續中）`;
+        action = 'buy';
+        actionZh = `高 ${currentCount} 偏多`;
+      }
+    } else {
+      if (currentCount === 9) {
+        statusZh = '已觸發【低 9】下跌止跌反彈轉折訊號';
+        action = 'buy';
+        actionZh = '低 9 反彈買訊';
+      } else if (currentCount >= 7) {
+        statusZh = `下跌結構 低 ${currentCount}（逼近低 9，留意止跌低接機會）`;
+        action = 'neutral';
+        actionZh = `低 ${currentCount} 接近反彈`;
+      } else {
+        statusZh = `下跌結構 低 ${currentCount}（空頭壓回中）`;
+        action = 'sell';
+        actionZh = `低 ${currentCount} 偏空`;
+      }
+    }
+  }
+
+  return {
+    series,
+    summary: {
+      currentType,
+      currentCount,
+      shortTagZh:
+        currentType === 'up'
+          ? `高 ${currentCount}`
+          : currentType === 'down'
+            ? `低 ${currentCount}`
+            : '無序列',
+      statusZh,
+      action,
+      actionZh,
+      lastNine,
+    },
+  };
+}
+
 function scoreToRating(buy, sell, total) {
   if (total === 0) return { code: 'neutral', labelZh: '中立', score: 0 };
   const diffRatio = (buy - sell) / total;
@@ -192,6 +405,8 @@ export function computeTechnicalSummary(candles) {
       movingAverages: [],
       oscillators: [],
       pivots: null,
+      bollinger: { series: [], summary: null },
+      tdSequential: { series: [], summary: null },
     };
   }
 
@@ -230,7 +445,11 @@ export function computeTechnicalSummary(candles) {
     });
   }
 
-  // 2. Oscillators / Technical Indicators
+  // 2. Bollinger Bands & TD Sequential
+  const bollinger = computeBollingerBands(candles, 20, 2);
+  const tdSequential = computeTdSequential(candles);
+
+  // 3. Oscillators / Technical Indicators
   const oscillators = [];
   let oscBuy = 0;
   let oscSell = 0;
@@ -243,6 +462,30 @@ export function computeTechnicalSummary(candles) {
     else oscNeutral += 1;
     oscillators.push({ nameZh, value: round(value, 2), action, actionZh });
   };
+
+  if (tdSequential.summary) {
+    const signedCount =
+      tdSequential.summary.currentType === 'up'
+        ? tdSequential.summary.currentCount
+        : tdSequential.summary.currentType === 'down'
+          ? -tdSequential.summary.currentCount
+          : 0;
+    pushOsc(
+      '神奇九轉 (TD Sequential)',
+      signedCount,
+      tdSequential.summary.action,
+      tdSequential.summary.actionZh
+    );
+  }
+
+  if (bollinger.summary) {
+    pushOsc(
+      '布林通道 %B (20, 2)',
+      bollinger.summary.percentB * 100,
+      bollinger.summary.action,
+      bollinger.summary.actionZh
+    );
+  }
 
   const rsi = calcRSI(closes, 14);
   if (rsi !== null) {
@@ -339,5 +582,7 @@ export function computeTechnicalSummary(candles) {
     movingAverages,
     oscillators,
     pivots: computePivots(prevCandle),
+    bollinger,
+    tdSequential,
   };
 }

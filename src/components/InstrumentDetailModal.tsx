@@ -339,32 +339,48 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
                 <div className="space-y-4">
                   <CandleChart
                     candles={detail.candles}
+                    bollingerSeries={detail.technical.bollinger?.series}
+                    tdSequentialSeries={detail.technical.tdSequential?.series}
                     redUp={redUp}
                     tvSymbol={detail.tvSymbol}
                     rangeKey={rangeKey}
                     onRangeChange={setRangeKey}
                     loading={loading}
                   />
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
                     <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-4">
-                      <div className="text-slate-400 mb-1">移動平均線判讀</div>
-                      <div className="text-base font-bold text-slate-100">
-                        {detail.technical.movingAveragesSummary.labelZh}
+                      <div className="text-slate-400 mb-1">神奇九轉 (TD9)</div>
+                      <div className="text-base font-bold text-white">
+                        {detail.technical.tdSequential?.summary?.shortTagZh || '無序列'}
                       </div>
                       <div className="text-slate-400 mt-1">
-                        買進訊號 {detail.technical.movingAveragesSummary.buy} 項 · 賣出訊號{' '}
-                        {detail.technical.movingAveragesSummary.sell} 項
+                        {detail.technical.tdSequential?.summary?.actionZh || '中立觀察'}
                       </div>
                     </div>
                     <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-4">
-                      <div className="text-slate-400 mb-1">技術指標判讀</div>
+                      <div className="text-slate-400 mb-1">布林帶 (20, 2)</div>
+                      {detail.technical.bollinger?.summary ? (
+                        <>
+                          <div className="text-base font-bold text-violet-300 font-mono">
+                            %B {(detail.technical.bollinger.summary.percentB * 100).toFixed(1)}%
+                          </div>
+                          <div className="text-slate-400 mt-1 font-mono">
+                            上 {formatRawNumber(detail.technical.bollinger.summary.upper)} / 下{' '}
+                            {formatRawNumber(detail.technical.bollinger.summary.lower)}
+                          </div>
+                        </>
+                      ) : (
+                        <div className="text-slate-500">資料不足</div>
+                      )}
+                    </div>
+                    <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-4">
+                      <div className="text-slate-400 mb-1">均線與震盪指標</div>
                       <div className="text-base font-bold text-slate-100">
+                        {detail.technical.movingAveragesSummary.labelZh} /{' '}
                         {detail.technical.oscillatorsSummary.labelZh}
                       </div>
                       <div className="text-slate-400 mt-1">
-                        買進 {detail.technical.oscillatorsSummary.buy} · 中立{' '}
-                        {detail.technical.oscillatorsSummary.neutral} · 賣出{' '}
-                        {detail.technical.oscillatorsSummary.sell}
+                        總買進 {detail.technical.overall.buy} · 總賣出 {detail.technical.overall.sell}
                       </div>
                     </div>
                     <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-4">

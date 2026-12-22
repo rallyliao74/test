@@ -1,4 +1,5 @@
 import React from 'react';
+import { Sparkles, Waves } from 'lucide-react';
 import type { TechnicalSummary } from '../types';
 import { formatRawNumber, getRatingBadgeClass } from '../lib/format';
 
@@ -19,14 +20,27 @@ export const TechnicalSummaryPanel: React.FC<TechnicalSummaryPanelProps> = ({
   technical,
   redUp,
 }) => {
-  const { overall, movingAveragesSummary, oscillatorsSummary, movingAverages, oscillators, pivots } =
-    technical;
+  const {
+    overall,
+    movingAveragesSummary,
+    oscillatorsSummary,
+    movingAverages,
+    oscillators,
+    pivots,
+    bollinger,
+    tdSequential,
+  } = technical;
+
+  const td = tdSequential?.summary;
+  const boll = bollinger?.summary;
 
   const actionColor = (action: 'buy' | 'sell' | 'neutral') => {
     if (action === 'buy') return redUp ? 'text-rose-400' : 'text-emerald-400';
     if (action === 'sell') return redUp ? 'text-emerald-400' : 'text-rose-400';
     return 'text-amber-300';
   };
+
+  const pctBClamped = boll ? Math.max(0, Math.min(100, boll.percentB * 100)) : 50;
 
   return (
     <div className="space-y-5">
@@ -36,7 +50,7 @@ export const TechnicalSummaryPanel: React.FC<TechnicalSummaryPanelProps> = ({
           <div>
             <h3 className="text-sm font-semibold text-slate-300">日線技術分析總評</h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              綜合移動平均線（MA5–MA200）與 7 大常用技術指標即時演算
+              綜合移動平均線（MA5–MA200）、神奇九轉、布林通道與 7 大常用震盪指標即時演算
             </p>
           </div>
           <span
@@ -91,6 +105,167 @@ export const TechnicalSummaryPanel: React.FC<TechnicalSummaryPanelProps> = ({
               {oscillatorsSummary.sell}）
             </span>
           </div>
+        </div>
+      </div>
+
+      {/* Dedicated TD Sequential (神奇九轉) & Bollinger Bands (布林帶) Cards */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* TD Sequential Card */}
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 space-y-3.5">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-bold text-white flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-rose-400" />
+                神奇九轉 (TD Sequential)
+              </h4>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                連續收盤價高於／低於 4 日前收盤價計數，達第 9 轉為關鍵反轉觀察點
+              </p>
+            </div>
+            {td && (
+              <span
+                className={`px-3 py-1 rounded-lg border text-xs font-bold whitespace-nowrap ${
+                  td.currentType === 'up'
+                    ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                    : td.currentType === 'down'
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      : 'bg-slate-800 border-slate-700 text-slate-300'
+                }`}
+              >
+                {td.shortTagZh}
+              </span>
+            )}
+          </div>
+
+          {td ? (
+            <>
+              {/* 1..9 Step Indicator */}
+              <div className="grid grid-cols-9 gap-1.5">
+                {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => {
+                  const filled = td.currentType !== 'none' && n <= td.currentCount;
+                  const isCurrent = td.currentType !== 'none' && n === td.currentCount;
+                  const bgClass = !filled
+                    ? 'bg-slate-950 border-slate-800 text-slate-600'
+                    : td.currentType === 'up'
+                      ? n === 9
+                        ? 'bg-rose-500 border-rose-400 text-white font-extrabold'
+                        : 'bg-rose-500/25 border-rose-500/50 text-rose-200 font-bold'
+                      : n === 9
+                        ? 'bg-emerald-500 border-emerald-400 text-slate-950 font-extrabold'
+                        : 'bg-emerald-500/25 border-emerald-500/50 text-emerald-200 font-bold';
+                  return (
+                    <div
+                      key={n}
+                      className={`text-center py-1.5 rounded-md border font-mono text-xs ${bgClass} ${
+                        isCurrent ? 'ring-1 ring-amber-400' : ''
+                      }`}
+                    >
+                      {n}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-3 text-xs space-y-1.5">
+                <div className="text-slate-200 font-medium">{td.statusZh}</div>
+                {td.lastNine ? (
+                  <div className="text-slate-400 flex items-center justify-between">
+                    <span>最近一次完整九轉：</span>
+                    <span className="font-mono text-slate-200">
+                      <strong
+                        className={
+                          td.lastNine.type === 'up' ? 'text-rose-300' : 'text-emerald-300'
+                        }
+                      >
+                        {td.lastNine.labelZh}
+                      </strong>{' '}
+                      （{td.lastNine.time} · 收 {formatRawNumber(td.lastNine.close)}）
+                    </span>
+                  </div>
+                ) : (
+                  <div className="text-slate-500">近期區間尚未出現完整第 9 轉訊號</div>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="text-xs text-slate-500 py-4">K 線資料不足以計算神奇九轉</div>
+          )}
+        </div>
+
+        {/* Bollinger Bands Card */}
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 space-y-3.5">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-bold text-white flex items-center gap-1.5">
+                <Waves className="w-4 h-4 text-violet-400" />
+                布林帶 / 布林通道 (Bollinger Bands 20, 2)
+              </h4>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                20 日移動平均線搭配 ±2 倍標準差，判斷超買超賣位階與帶寬壓縮變盤
+              </p>
+            </div>
+            {boll && (
+              <span
+                className={`px-3 py-1 rounded-lg border text-xs font-bold whitespace-nowrap ${
+                  boll.isSqueeze
+                    ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                    : 'bg-violet-500/15 border-violet-500/40 text-violet-200'
+                }`}
+              >
+                %B {(boll.percentB * 100).toFixed(1)}%
+              </span>
+            )}
+          </div>
+
+          {boll ? (
+            <>
+              <div className="grid grid-cols-3 gap-2 text-xs font-mono tabular-nums">
+                <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2.5">
+                  <div className="text-[11px] font-sans text-violet-300">布林上軌 (+2σ)</div>
+                  <div className="text-sm font-bold text-white mt-0.5">
+                    {formatRawNumber(boll.upper)}
+                  </div>
+                </div>
+                <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2.5">
+                  <div className="text-[11px] font-sans text-amber-300">中軌 (MA20)</div>
+                  <div className="text-sm font-bold text-white mt-0.5">
+                    {formatRawNumber(boll.middle)}
+                  </div>
+                </div>
+                <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2.5">
+                  <div className="text-[11px] font-sans text-violet-300">布林下軌 (-2σ)</div>
+                  <div className="text-sm font-bold text-white mt-0.5">
+                    {formatRawNumber(boll.lower)}
+                  </div>
+                </div>
+              </div>
+
+              {/* %B Visual Position Track */}
+              <div className="space-y-1">
+                <div className="flex justify-between text-[11px] text-slate-400">
+                  <span>下軌 0%</span>
+                  <span>中軌 50%</span>
+                  <span>上軌 100%</span>
+                </div>
+                <div className="relative h-2.5 rounded-full bg-gradient-to-r from-emerald-500/40 via-amber-500/35 to-rose-500/40 border border-slate-700">
+                  <div
+                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white border-2 border-violet-400 shadow"
+                    style={{ left: `${pctBClamped}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-3 text-xs space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-200 font-medium">{boll.positionZh}</span>
+                  <span className="font-mono text-slate-400">帶寬：{boll.bandwidth.toFixed(2)}%</span>
+                </div>
+                <div className="text-[11px] text-amber-300/90">{boll.squeezeNoteZh}</div>
+              </div>
+            </>
+          ) : (
+            <div className="text-xs text-slate-500 py-4">K 線資料不足 20 根，尚無法計算布林通道</div>
+          )}
         </div>
       </div>
 

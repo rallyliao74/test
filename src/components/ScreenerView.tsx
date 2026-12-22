@@ -36,6 +36,8 @@ interface ScreenerFilters {
   return1mRange: string;
   rsiRange: string;
   techRating: string;
+  tdFilter: string;
+  bollFilter: string;
   near52wHigh: boolean;
   aiSemiOnly: boolean;
 }
@@ -54,6 +56,8 @@ const DEFAULT_FILTERS: ScreenerFilters = {
   return1mRange: 'any',
   rsiRange: 'any',
   techRating: 'any',
+  tdFilter: 'any',
+  bollFilter: 'any',
   near52wHigh: false,
   aiSemiOnly: false,
 };
@@ -71,6 +75,18 @@ const PRESETS: PresetDef[] = [
     label: '上漲動能強',
     badge: '動能',
     apply: { changeRange: 'gt1', techRating: 'buy_or_strong' },
+  },
+  {
+    id: 'td_turn',
+    label: '神奇九轉 6–9 轉折',
+    badge: 'TD9',
+    apply: { tdFilter: 'high_turn' },
+  },
+  {
+    id: 'boll_low',
+    label: '布林下軌超賣觀察',
+    badge: 'BOLL',
+    apply: { bollFilter: 'near_lower' },
   },
   {
     id: 'high_yield',
@@ -262,6 +278,8 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
     if (filters.return1mRange !== 'any') count++;
     if (filters.rsiRange !== 'any') count++;
     if (filters.techRating !== 'any') count++;
+    if (filters.tdFilter !== 'any') count++;
+    if (filters.bollFilter !== 'any') count++;
     if (filters.near52wHigh) count++;
     if (filters.aiSemiOnly) count++;
     return count;
@@ -388,6 +406,25 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
       // Near 52W High
       if (filters.near52wHigh) {
         if (r.distFrom52wHighPct === null || r.distFrom52wHighPct < -8) return false;
+      }
+
+      // TD Sequential filter
+      if (filters.tdFilter !== 'any') {
+        const tdCount = r.tdCount ?? 0;
+        const tdType = r.tdType ?? 'none';
+        if (filters.tdFilter === 'high_turn' && tdCount < 6) return false;
+        if (filters.tdFilter === 'up_high' && (tdType !== 'up' || tdCount < 7)) return false;
+        if (filters.tdFilter === 'down_low' && (tdType !== 'down' || tdCount < 7)) return false;
+        if (filters.tdFilter === 'exact_9' && tdCount !== 9) return false;
+      }
+
+      // Bollinger Bands %B filter
+      if (filters.bollFilter !== 'any') {
+        if (r.bollPercentB === null || r.bollPercentB === undefined) return false;
+        if (filters.bollFilter === 'near_lower' && r.bollPercentB > 20) return false;
+        if (filters.bollFilter === 'near_upper' && r.bollPercentB < 80) return false;
+        if (filters.bollFilter === 'above_mid' && r.bollPercentB < 50) return false;
+        if (filters.bollFilter === 'below_mid' && r.bollPercentB >= 50) return false;
       }
 
       return true;
@@ -909,6 +946,34 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
             {filterTab === 'technical' && (
               <>
                 <div>
+                  <label className="block text-slate-400 mb-1">神奇九轉 (TD Sequential)</label>
+                  <select
+                    value={filters.tdFilter}
+                    onChange={(e) => updateFilter('tdFilter', e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-100"
+                  >
+                    <option value="any">任何序列</option>
+                    <option value="high_turn">高/低 6–9 轉折觀察區</option>
+                    <option value="down_low">低 7–9（止跌反彈機會）</option>
+                    <option value="up_high">高 7–9（短線過熱警示）</option>
+                    <option value="exact_9">剛觸發完整 9 轉</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-400 mb-1">布林帶位階 (%B)</label>
+                  <select
+                    value={filters.bollFilter}
+                    onChange={(e) => updateFilter('bollFilter', e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-100"
+                  >
+                    <option value="any">任何位置</option>
+                    <option value="near_lower">貼近／跌破下軌（%B ≤ 20%）</option>
+                    <option value="near_upper">貼近／突破上軌（%B ≥ 80%）</option>
+                    <option value="above_mid">站上中軌（%B ≥ 50%）</option>
+                    <option value="below_mid">位於中軌下方（%B &lt; 50%）</option>
+                  </select>
+                </div>
+                <div>
                   <label className="block text-slate-400 mb-1">日線技術總評</label>
                   <select
                     value={filters.techRating}
@@ -933,17 +998,6 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
                     <option value="bullish">多頭強勢區（55 – 75）</option>
                     <option value="overbought">高檔超買區（&gt; 70）</option>
                   </select>
-                </div>
-                <div className="flex items-end">
-                  <label className="w-full flex items-center gap-2 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={filters.near52wHigh}
-                      onChange={(e) => updateFilter('near52wHigh', e.target.checked)}
-                      className="accent-amber-500"
-                    />
-                    <span className="text-slate-200">距 52 週高點 8% 以內</span>
-                  </label>
                 </div>
               </>
             )}
@@ -1199,6 +1253,8 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
                 {viewTab === 'technical' && (
                   <>
                     <th className="text-right px-3 py-2.5 font-medium">最新價</th>
+                    <th className="text-center px-3 py-2.5 font-medium">神奇九轉</th>
+                    <th className="text-right px-3 py-2.5 font-medium">布林帶 %B</th>
                     <th className="text-right px-3 py-2.5 font-medium">
                       <button
                         onClick={() => handleSort('rsi14')}
@@ -1208,7 +1264,6 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
                       </button>
                     </th>
                     <th className="text-right px-3 py-2.5 font-medium">距 52 週高點</th>
-                    <th className="text-right px-3 py-2.5 font-medium">Beta 波動係數</th>
                     <th className="text-center px-4 py-2.5 font-medium">日線技術總評</th>
                   </>
                 )}
@@ -1397,14 +1452,31 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
                           <td className="px-3 py-2.5 text-right font-mono tabular-nums text-white font-semibold">
                             {formatRawNumber(r.price)}
                           </td>
+                          <td className="px-3 py-2.5 text-center">
+                            {r.tdTagZh && r.tdTagZh !== '—' && r.tdTagZh !== '無序列' ? (
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded border text-[11px] font-mono font-bold ${
+                                  r.tdType === 'up'
+                                    ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                                    : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                                }`}
+                              >
+                                {r.tdTagZh}
+                              </span>
+                            ) : (
+                              <span className="text-slate-500">—</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-violet-300">
+                            {r.bollPercentB !== null && r.bollPercentB !== undefined
+                              ? `${r.bollPercentB.toFixed(1)}%`
+                              : '—'}
+                          </td>
                           <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-200">
                             {r.rsi14 !== null ? r.rsi14.toFixed(1) : '—'}
                           </td>
                           <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
                             {r.distFrom52wHighPct !== null ? `${r.distFrom52wHighPct.toFixed(1)}%` : '—'}
-                          </td>
-                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
-                            {r.beta !== null ? r.beta.toFixed(2) : '—'}
                           </td>
                           <td className="px-4 py-2.5 text-center">
                             <span

@@ -267,6 +267,7 @@ export interface TechnicalSummary {
 export interface InstrumentDetail extends InstrumentOverview {
   candles: CandlePoint[];
   technical: TechnicalSummary;
+  intradayNoteZh?: string;
 }
 
 export interface CalendarEvent {

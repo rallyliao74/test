@@ -150,10 +150,91 @@ function generateReferenceCandles(refPrice, seedStr, count = 120, cfg = null) {
 }
 
 const INTRADAY_TTL_MS = 30 * 1000;
+const LIVE_30S_TTL_MS = 5 * 1000;
+// 記憶體內 30 秒即時取樣桶（每檔最多保留 300 根、最多 60 檔）
+const live30sStore = new Map();
+
+function recordLive30sTick(key, bucketSec, price) {
+  if (!Number.isFinite(price) || price <= 0) return;
+  let symMap = live30sStore.get(key);
+  if (!symMap) {
+    if (live30sStore.size >= 60) {
+      const oldestKey = live30sStore.keys().next().value;
+      if (oldestKey) live30sStore.delete(oldestKey);
+    }
+    symMap = new Map();
+    live30sStore.set(key, symMap);
+  }
+  const existing = symMap.get(bucketSec);
+  if (!existing) {
+    symMap.set(bucketSec, {
+      time: bucketSec,
+      open: price,
+      high: price,
+      low: price,
+      close: price,
+      volume: 0,
+    });
+    if (symMap.size > 300) {
+      const oldestTs = symMap.keys().next().value;
+      if (oldestTs !== undefined) symMap.delete(oldestTs);
+    }
+  } else {
+    existing.high = Math.max(existing.high, price);
+    existing.low = Math.min(existing.low, price);
+    existing.close = price;
+  }
+}
 
 const RANGE_MAP = {
-  // 盤中分 K（美股含盤前盤後；10m 由 5m 即時聚合）
-  '5m': { range: '5d', interval: '5m', intraday: true, includePrePost: true, stepSec: 300, refCount: 240 },
+  // 超短線與盤中分 K（美股自動含盤前盤後；3min 由 1m 聚合、10m 由 5m 聚合、30s 盤中即時 5s 取樣）
+  '30s': {
+    range: '1d',
+    interval: '1m',
+    intraday: true,
+    includePrePost: true,
+    live30s: true,
+    stepSec: 30,
+    maxBars: 420,
+    refCount: 180,
+  },
+  '1min': {
+    range: '5d',
+    interval: '1m',
+    intraday: true,
+    includePrePost: true,
+    stepSec: 60,
+    maxBars: 600,
+    refCount: 240,
+  },
+  '2min': {
+    range: '5d',
+    interval: '2m',
+    intraday: true,
+    includePrePost: true,
+    stepSec: 120,
+    maxBars: 500,
+    refCount: 240,
+  },
+  '3min': {
+    range: '5d',
+    interval: '1m',
+    intraday: true,
+    includePrePost: true,
+    aggregateSec: 180,
+    stepSec: 180,
+    maxBars: 500,
+    refCount: 220,
+  },
+  '5m': {
+    range: '5d',
+    interval: '5m',
+    intraday: true,
+    includePrePost: true,
+    stepSec: 300,
+    maxBars: 500,
+    refCount: 240,
+  },
   '10m': {
     range: '5d',
     interval: '5m',
@@ -161,11 +242,36 @@ const RANGE_MAP = {
     includePrePost: true,
     aggregateSec: 600,
     stepSec: 600,
+    maxBars: 450,
     refCount: 160,
   },
-  '15m': { range: '1mo', interval: '15m', intraday: true, includePrePost: true, stepSec: 900, refCount: 240 },
-  '30m': { range: '1mo', interval: '30m', intraday: true, includePrePost: true, stepSec: 1800, refCount: 180 },
-  '1h': { range: '1mo', interval: '60m', intraday: true, includePrePost: true, stepSec: 3600, refCount: 140 },
+  '15m': {
+    range: '1mo',
+    interval: '15m',
+    intraday: true,
+    includePrePost: true,
+    stepSec: 900,
+    maxBars: 500,
+    refCount: 240,
+  },
+  '30m': {
+    range: '1mo',
+    interval: '30m',
+    intraday: true,
+    includePrePost: true,
+    stepSec: 1800,
+    maxBars: 450,
+    refCount: 180,
+  },
+  '1h': {
+    range: '1mo',
+    interval: '60m',
+    intraday: true,
+    includePrePost: true,
+    stepSec: 3600,
+    maxBars: 400,
+    refCount: 140,
+  },
   // 日線與週線
   '1m': { range: '1mo', interval: '1d', intraday: false, refCount: 30 },
   '3m': { range: '3mo', interval: '1d', intraday: false, refCount: 70 },
@@ -192,7 +298,7 @@ async function fetchYahooChart(yahooSymbol, rangeKey = '1y', market = 'US') {
   const gmtOffset = Number(meta.gmtoffset || 0);
   const timestamps = result.timestamp || [];
   const quote = result.indicators?.quote?.[0] || {};
-  const candles = [];
+  let candles = [];
 
   if (cfg.intraday) {
     const bucketMap = new Map();
@@ -234,9 +340,32 @@ async function fetchYahooChart(yahooSymbol, rangeKey = '1y', market = 'US') {
       }
     }
 
+    // 30 秒即時模式：若目前處於盤中／盤前盤後活躍時段（距最新 K 棒 <= 3 分鐘），即時取樣寫入 30 秒真實 OHLC 桶
+    if (cfg.live30s) {
+      const livePrice = Number((meta.regularMarketPrice ?? 0).toFixed(2));
+      const localNowSec = Math.floor(Date.now() / 1000) + gmtOffset;
+      const maxExistingTs = bucketMap.size > 0 ? Math.max(...bucketMap.keys()) : 0;
+      if (livePrice > 0 && maxExistingTs > 0 && Math.abs(localNowSec - maxExistingTs) <= 180) {
+        const bucket30 = Math.floor(localNowSec / 30) * 30;
+        recordLive30sTick(yahooSymbol, bucket30, livePrice);
+      }
+      const liveBuckets = live30sStore.get(yahooSymbol);
+      if (liveBuckets && liveBuckets.size > 0) {
+        for (const [ts30, bar] of liveBuckets.entries()) {
+          // 僅合併同一交易時段（近 16 小時內）的即時 30s 桶
+          if (maxExistingTs === 0 || ts30 >= maxExistingTs - 16 * 3600) {
+            bucketMap.set(ts30, { ...bar });
+          }
+        }
+      }
+    }
+
     const sortedKeys = [...bucketMap.keys()].sort((a, b) => a - b);
     for (const k of sortedKeys) {
       candles.push(bucketMap.get(k));
+    }
+    if (cfg.maxBars && candles.length > cfg.maxBars) {
+      candles = candles.slice(-cfg.maxBars);
     }
   } else {
     const seenDates = new Set();
@@ -402,12 +531,24 @@ export async function getInstrumentDetail(canonicalSymbol, rangeKey = '1y') {
     sparkline,
     technical,
     candles: fetched.candles,
+    ...(cfg.live30s
+      ? {
+          intradayNoteZh:
+            '30秒模式：盤中每 5 秒實時取樣累積真實 30 秒 K 棒；歷史區段以 1 分 K 補齊（公開行情最小歷史單位為 1 分）',
+        }
+      : {}),
   };
 
   return setCached(
     cacheKey,
     payload,
-    cfg.intraday ? INTRADAY_TTL_MS : rangeKey === '6m' ? QUOTE_TTL_MS : CHART_TTL_MS
+    cfg.live30s
+      ? LIVE_30S_TTL_MS
+      : cfg.intraday
+        ? INTRADAY_TTL_MS
+        : rangeKey === '6m'
+          ? QUOTE_TTL_MS
+          : CHART_TTL_MS
   );
 }
 

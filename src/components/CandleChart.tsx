@@ -1,12 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, SlidersHorizontal } from 'lucide-react';
 import {
   createChart,
   ColorType,
   CrosshairMode,
   type IChartApi,
+  type LogicalRange,
   type Time,
 } from 'lightweight-charts';
 import { BandCloudSeries } from '../lib/bandCloudSeries';
+import { loadChartPreferences, saveChartPreferences } from '../lib/chartPrefs';
 import { TdMarkersSeries } from '../lib/tdMarkersSeries';
 import type { CandlePoint, TechnicalSummary } from '../types';
 
@@ -18,9 +21,14 @@ interface CandleChartProps {
   rangeKey: string;
   onRangeChange: (next: string) => void;
   loading?: boolean;
+  intradayNoteZh?: string;
 }
 
 const INTRADAY_RANGES = [
+  { key: '30s', label: '30秒' },
+  { key: '1min', label: '1分' },
+  { key: '2min', label: '2分' },
+  { key: '3min', label: '3分' },
   { key: '5m', label: '5分' },
   { key: '10m', label: '10分' },
   { key: '15m', label: '15分' },
@@ -70,31 +78,71 @@ export const CandleChart: React.FC<CandleChartProps> = ({
   rangeKey,
   onRangeChange,
   loading,
+  intradayNoteZh,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
+  const savedRangeRef = useRef<{ rangeKey: string; count: number; logical: LogicalRange } | null>(
+    null
+  );
 
-  // User-selectable overlays
-  const [showIchimoku, setShowIchimoku] = useState(false);
-  const [showEmaRibbon, setShowEmaRibbon] = useState(false);
-  const [showVegas, setShowVegas] = useState(false);
-  const [showSupertrend, setShowSupertrend] = useState(false);
-  const [showNxRibbon, setShowNxRibbon] = useState(false);
-  const [showBollinger, setShowBollinger] = useState(true);
-  const [showTd9, setShowTd9] = useState(true);
-  const [tdDisplayMode, setTdDisplayMode] = useState<'moomoo' | 'all'>('moomoo');
-  const [selectedMAs, setSelectedMAs] = useState<Record<number, boolean>>({
-    10: false,
-    20: false,
-    30: false,
-    60: true,
-    120: false,
-  });
+  const initialPrefs = useMemo(() => loadChartPreferences(), []);
 
-  const [mode, setMode] = useState<'native' | 'tv'>('native');
+  // User-selectable overlays (auto-persisted across stocks & page reloads)
+  const [showIchimoku, setShowIchimoku] = useState(initialPrefs.showIchimoku);
+  const [showEmaRibbon, setShowEmaRibbon] = useState(initialPrefs.showEmaRibbon);
+  const [showVegas, setShowVegas] = useState(initialPrefs.showVegas);
+  const [showSupertrend, setShowSupertrend] = useState(initialPrefs.showSupertrend);
+  const [showNxRibbon, setShowNxRibbon] = useState(initialPrefs.showNxRibbon);
+  const [showBollinger, setShowBollinger] = useState(initialPrefs.showBollinger);
+  const [showTd9, setShowTd9] = useState(initialPrefs.showTd9);
+  const [tdDisplayMode, setTdDisplayMode] = useState<'moomoo' | 'all'>(initialPrefs.tdDisplayMode);
+  const [selectedMAs, setSelectedMAs] = useState<Record<number, boolean>>(initialPrefs.selectedMAs);
+  const [mode, setMode] = useState<'native' | 'tv'>(initialPrefs.chartMode);
+
+  // moomoo 風格：飄帶與均線選單平時收合隱藏，要調整時點「指標」再展開
+  const [indicatorMenuOpen, setIndicatorMenuOpen] = useState(false);
+
+  // 任何指標或均線開關變動即刻寫入 localStorage，換股無需重新設定
+  useEffect(() => {
+    saveChartPreferences({
+      showIchimoku,
+      showEmaRibbon,
+      showVegas,
+      showSupertrend,
+      showNxRibbon,
+      showBollinger,
+      showTd9,
+      tdDisplayMode,
+      selectedMAs,
+      chartMode: mode,
+    });
+  }, [
+    showIchimoku,
+    showEmaRibbon,
+    showVegas,
+    showSupertrend,
+    showNxRibbon,
+    showBollinger,
+    showTd9,
+    tdDisplayMode,
+    selectedMAs,
+    mode,
+  ]);
 
   const toggleMA = (period: number) => {
     setSelectedMAs((prev) => ({ ...prev, [period]: !prev[period] }));
+  };
+
+  const handleClearAllIndicators = () => {
+    setShowIchimoku(false);
+    setShowEmaRibbon(false);
+    setShowVegas(false);
+    setShowSupertrend(false);
+    setShowNxRibbon(false);
+    setShowBollinger(false);
+    setShowTd9(false);
+    setSelectedMAs({ 10: false, 20: false, 30: false, 60: false, 120: false });
   };
 
   const isIntraday = typeof candles[0]?.time === 'number';
@@ -121,7 +169,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
       timeScale: {
         borderColor: '#334155',
         timeVisible: isIntraday,
-        secondsVisible: false,
+        secondsVisible: rangeKey === '30s',
         rightOffset: showIchimoku ? 8 : 4,
       },
       handleScroll: {
@@ -457,7 +505,18 @@ export const CandleChart: React.FC<CandleChartProps> = ({
       }))
     );
 
-    if (isIntraday && candles.length > 105) {
+    const prevSaved = savedRangeRef.current;
+    if (
+      prevSaved &&
+      prevSaved.rangeKey === rangeKey &&
+      Math.abs(candles.length - prevSaved.count) <= 3
+    ) {
+      const delta = candles.length - prevSaved.count;
+      chart.timeScale().setVisibleLogicalRange({
+        from: prevSaved.logical.from + delta,
+        to: prevSaved.logical.to + delta,
+      });
+    } else if (isIntraday && candles.length > 105) {
       chart.timeScale().setVisibleLogicalRange({
         from: candles.length - 95,
         to: candles.length + (showIchimoku ? 8 : 4),
@@ -481,6 +540,14 @@ export const CandleChart: React.FC<CandleChartProps> = ({
 
     return () => {
       cancelAnimationFrame(unlockPanRaf);
+      const currentLogical = chart.timeScale().getVisibleLogicalRange();
+      if (currentLogical) {
+        savedRangeRef.current = {
+          rangeKey,
+          count: candles.length,
+          logical: currentLogical,
+        };
+      }
       resizeObserver.disconnect();
       chart.remove();
       chartRef.current = null;
@@ -489,6 +556,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
     candles,
     technical,
     redUp,
+    rangeKey,
     isIntraday,
     showIchimoku,
     showEmaRibbon,
@@ -505,6 +573,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
   const handleResetView = () => {
     const chart = chartRef.current;
     if (!chart) return;
+    savedRangeRef.current = null;
     chart.priceScale('right').applyOptions({ autoScale: true });
     if (isIntraday && candles.length > 105) {
       chart.timeScale().setVisibleLogicalRange({
@@ -521,6 +590,20 @@ export const CandleChart: React.FC<CandleChartProps> = ({
     });
   };
 
+  const activeTags: { label: string; colorClass: string }[] = [];
+  if (showNxRibbon) activeTags.push({ label: 'NX梯子', colorClass: 'text-sky-300' });
+  if (showIchimoku) activeTags.push({ label: '雲帶', colorClass: 'text-emerald-300' });
+  if (showEmaRibbon) activeTags.push({ label: '彩虹EMA', colorClass: 'text-orange-300' });
+  if (showVegas) activeTags.push({ label: 'Vegas', colorClass: 'text-cyan-300' });
+  if (showSupertrend) activeTags.push({ label: '超級趨勢', colorClass: 'text-teal-300' });
+  if (showBollinger) activeTags.push({ label: '布林', colorClass: 'text-violet-300' });
+  if (showTd9) activeTags.push({ label: '九轉', colorClass: 'text-fuchsia-300' });
+  for (const cfg of MA_CONFIGS) {
+    if (selectedMAs[cfg.period]) {
+      activeTags.push({ label: cfg.label, colorClass: 'text-slate-200' });
+    }
+  }
+
   const tvIframeSrc = tvSymbol
     ? `https://s.tradingview.com/widgetembed/?symbol=${encodeURIComponent(
         tvSymbol
@@ -532,82 +615,137 @@ export const CandleChart: React.FC<CandleChartProps> = ({
 
   return (
     <div className="bg-slate-950/80 border border-slate-800 rounded-xl overflow-hidden">
-      {/* Row 1: Timeframe + Native/TV mode */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-800 bg-slate-900/75">
-        <div className="flex flex-wrap items-center gap-1">
+      {/* Row 1: moomoo 風格橫向滑動週期列（分時 + 日週） */}
+      {mode === 'native' && (
+        <div className="px-3 py-2 border-b border-slate-800/90 bg-slate-900/80">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar whitespace-nowrap">
+            {INTRADAY_RANGES.map((r) => (
+              <button
+                key={r.key}
+                onClick={() => {
+                  savedRangeRef.current = null;
+                  onRangeChange(r.key);
+                }}
+                className={`shrink-0 px-2 py-1 text-xs font-medium rounded-md transition-colors ${
+                  rangeKey === r.key
+                    ? 'bg-sky-500 text-slate-950 font-bold'
+                    : 'text-sky-200/85 hover:bg-slate-800'
+                }`}
+              >
+                {r.label}
+              </button>
+            ))}
+            <span className="shrink-0 h-3.5 w-px bg-slate-700/80 mx-1" aria-hidden="true" />
+            {DAILY_RANGES.map((r) => (
+              <button
+                key={r.key}
+                onClick={() => {
+                  savedRangeRef.current = null;
+                  onRangeChange(r.key);
+                }}
+                className={`shrink-0 px-2 py-1 text-xs font-medium rounded-md transition-colors ${
+                  rangeKey === r.key
+                    ? 'bg-amber-500 text-slate-950 font-bold'
+                    : 'text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Row 2: 精簡單行控制列（moomoo 風格「指標」摺疊按鈕 + 已選指標摘要 + 重置視角 + 模式切換） */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-slate-800 bg-slate-950/85 text-xs">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           {mode === 'native' && (
             <>
-              {INTRADAY_RANGES.map((r) => (
+              <button
+                onClick={() => setIndicatorMenuOpen((v) => !v)}
+                className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border font-medium transition-colors ${
+                  indicatorMenuOpen
+                    ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                    : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-slate-500'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>指標 ({activeTags.length})</span>
+                {indicatorMenuOpen ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </button>
+
+              {rangeKey === '30s' && (
+                <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[11px] text-emerald-300 font-mono">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  即時30s
+                </span>
+              )}
+
+              {/* 收合時顯示極簡已啟用指標標籤，點一下即可展開選單 */}
+              {!indicatorMenuOpen && activeTags.length > 0 && (
                 <button
-                  key={r.key}
-                  onClick={() => onRangeChange(r.key)}
-                  className={`px-2 py-1 text-xs font-medium rounded-md transition-colors ${
-                    rangeKey === r.key
-                      ? 'bg-sky-500 text-slate-950 font-bold'
-                      : 'text-sky-200/85 hover:bg-slate-800'
-                  }`}
+                  onClick={() => setIndicatorMenuOpen(true)}
+                  className="flex items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap text-[11px] text-slate-400 hover:text-slate-200"
+                  title="點擊展開調整飄帶與均線"
                 >
-                  {r.label}
+                  {activeTags.map((tag) => (
+                    <span
+                      key={tag.label}
+                      className={`shrink-0 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 font-mono ${tag.colorClass}`}
+                    >
+                      {tag.label}
+                    </span>
+                  ))}
                 </button>
-              ))}
-              <span className="h-3.5 w-px bg-slate-700/80 mx-1" aria-hidden="true" />
-              {DAILY_RANGES.map((r) => (
-                <button
-                  key={r.key}
-                  onClick={() => onRangeChange(r.key)}
-                  className={`px-2 py-1 text-xs font-medium rounded-md transition-colors ${
-                    rangeKey === r.key
-                      ? 'bg-amber-500 text-slate-950 font-bold'
-                      : 'text-slate-300 hover:bg-slate-800'
-                  }`}
-                >
-                  {r.label}
-                </button>
-              ))}
+              )}
             </>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           {mode === 'native' && (
             <button
               onClick={handleResetView}
-              className="px-2.5 py-1 text-xs rounded-md border border-slate-700/80 bg-slate-950 text-slate-300 hover:text-white hover:border-slate-500 transition-colors"
+              className="px-2 py-1 text-[11px] rounded-md border border-slate-700/80 bg-slate-900 text-slate-300 hover:text-white hover:border-slate-500 transition-colors"
               title="重新置中 K 線與價格軸視角"
             >
               重置視角
             </button>
           )}
-          <div className="flex items-center gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800">
+          <div className="flex items-center gap-0.5 bg-slate-900 p-0.5 rounded-lg border border-slate-800">
             <button
               onClick={() => setMode('native')}
-              className={`px-2.5 py-1 text-xs rounded-md transition-colors ${
+              className={`px-2 py-1 text-[11px] rounded-md transition-colors ${
                 mode === 'native'
                   ? 'bg-slate-800 text-white font-medium'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              自選指標 K 線圖
+              自選K線
             </button>
             {tvSymbol && (
               <button
                 onClick={() => setMode('tv')}
-                className={`px-2.5 py-1 text-xs rounded-md transition-colors ${
+                className={`px-2 py-1 text-[11px] rounded-md transition-colors ${
                   mode === 'tv'
                     ? 'bg-slate-800 text-white font-medium'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                進階畫線圖
+                進階圖
               </button>
             )}
           </div>
         </div>
       </div>
 
-      {/* Row 2: Selectable Ribbon / Cloud / MA Overlay Selector */}
-      {mode === 'native' && (
-        <div className="px-4 py-2.5 border-b border-slate-800/90 bg-slate-950/70 space-y-2 text-xs">
+      {/* Expandable Indicator Drawer (平時隱藏，點「指標」展開選擇) */}
+      {mode === 'native' && indicatorMenuOpen && (
+        <div className="px-4 py-3 border-b border-slate-800 bg-slate-950/95 space-y-2.5 text-xs">
           {/* Clouds & Ribbons */}
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[11px] font-semibold text-slate-400 mr-1">飄帶與通道：</span>
@@ -720,23 +858,57 @@ export const CandleChart: React.FC<CandleChartProps> = ({
                 </button>
               );
             })}
-            {vegasInsufficient && (
-              <button
-                onClick={() => onRangeChange('1y')}
-                className="ml-auto text-[11px] text-cyan-300 hover:underline"
-              >
-                提示：Vegas 隧道需至少 169 根 K 棒，點此切換至 1 年或 3 年日線
-              </button>
-            )}
-            {!vegasInsufficient && nxNeedsWarmup && (
-              <button
-                onClick={() => onRangeChange('1y')}
-                className="ml-auto text-[11px] text-yellow-300 hover:underline"
-              >
-                提示：NX 黃長梯為 89/90 日 EMA，點此切換 6月／1年 日線以獲得完整暖機數值
-              </button>
-            )}
           </div>
+
+          {/* Footer actions */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+            <span className="text-[11px] text-slate-500">
+              設定已自動記憶，切換其他股票無需重選
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleClearAllIndicators}
+                className="px-2.5 py-1 text-[11px] rounded-md border border-slate-700 text-slate-400 hover:text-white hover:border-slate-500"
+              >
+                全部關閉
+              </button>
+              <button
+                onClick={() => setIndicatorMenuOpen(false)}
+                className="px-3 py-1 text-[11px] font-semibold rounded-md bg-amber-500 text-slate-950 hover:bg-amber-400"
+              >
+                完成
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Optional warmup / 30s live notice banner */}
+      {mode === 'native' && (vegasInsufficient || nxNeedsWarmup || intradayNoteZh) && (
+        <div className="px-3 py-1.5 border-b border-slate-800/70 bg-slate-900/50 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+          {intradayNoteZh && <span className="text-emerald-300/90">{intradayNoteZh}</span>}
+          {vegasInsufficient && (
+            <button
+              onClick={() => {
+                savedRangeRef.current = null;
+                onRangeChange('1y');
+              }}
+              className="text-cyan-300 hover:underline"
+            >
+              提示：Vegas 隧道需至少 169 根 K 棒，點此切至 1 年或 3 年
+            </button>
+          )}
+          {!vegasInsufficient && nxNeedsWarmup && (
+            <button
+              onClick={() => {
+                savedRangeRef.current = null;
+                onRangeChange('1y');
+              }}
+              className="text-yellow-300 hover:underline"
+            >
+              提示：NX 黃長梯為 89/90 EMA，點此切至 6月／1年 獲得完整暖機
+            </button>
+          )}
         </div>
       )}
 
@@ -754,7 +926,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
             </span>
             {showIchimoku && (
               <span className="text-emerald-300">
-                一目均衡表：綠雲多頭／紅雲空頭（向右延伸 26 交易日）＋轉換線(藍)／基準線(橘)
+                一目均衡表：綠雲多頭／紅雲空頭（向右延伸 26 根）＋轉換線(藍)／基準線(橘)
               </span>
             )}
             {showEmaRibbon && (
@@ -762,7 +934,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
             )}
             {showVegas && (
               <span className="text-cyan-300">
-                Vegas 隧道：EMA 144/169（青／橘帶）＋EMA 12 過濾線（3年日線自動疊加 EMA 576/676）
+                Vegas 隧道：EMA 144/169（青／橘帶）＋EMA 12 過濾線
               </span>
             )}
             {showSupertrend && (

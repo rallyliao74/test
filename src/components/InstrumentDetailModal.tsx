@@ -27,6 +27,7 @@ import {
   getMoveTextClass,
   getRatingBadgeClass,
 } from '../lib/format';
+import { loadChartPreferences, saveChartPreferences } from '../lib/chartPrefs';
 import { CandleChart } from './CandleChart';
 import { TechnicalSummaryPanel } from './TechnicalSummaryPanel';
 
@@ -69,7 +70,7 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
   alerts,
 }) => {
   const [detail, setDetail] = useState<InstrumentDetail | null>(null);
-  const [rangeKey, setRangeKey] = useState('1y');
+  const [rangeKey, setRangeKey] = useState<string>(() => loadChartPreferences().rangeKey);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'overview' | 'technical' | 'history' | 'notes'>(
@@ -88,29 +89,46 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
   const [noteSentiment, setNoteSentiment] = useState<'bullish' | 'neutral' | 'bearish'>('bullish');
   const [savingNote, setSavingNote] = useState(false);
 
+  const handleRangeChange = (next: string) => {
+    setRangeKey(next);
+    saveChartPreferences({ rangeKey: next });
+  };
+
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    setError(null);
-    fetch(`/api/instruments/${encodeURIComponent(symbol)}?range=${rangeKey}`)
-      .then(async (res) => {
+
+    const loadDetail = async (silent: boolean) => {
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const res = await fetch(`/api/instruments/${encodeURIComponent(symbol)}?range=${rangeKey}`);
         if (!res.ok) throw new Error('無法取得該標的資料');
-        return res.json();
-      })
-      .then((data: InstrumentDetail) => {
+        const data: InstrumentDetail = await res.json();
         if (!cancelled) {
           setDetail(data);
           setAlertPrice((prev) => prev || String(data.quote.price));
         }
-      })
-      .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : '載入失敗');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+      } catch (err) {
+        if (!cancelled && !silent) {
+          setError(err instanceof Error ? err.message : '載入失敗');
+        }
+      } finally {
+        if (!cancelled && !silent) {
+          setLoading(false);
+        }
+      }
+    };
+
+    loadDetail(false);
+
+    // 30 秒模式：背景每 5 秒靜默拉取最新即時價以即時累積 30 秒 K 棒
+    const pollTimer = rangeKey === '30s' ? window.setInterval(() => loadDetail(true), 5000) : null;
+
     return () => {
       cancelled = true;
+      if (pollTimer !== null) window.clearInterval(pollTimer);
     };
   }, [symbol, rangeKey]);
 
@@ -344,8 +362,9 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
                     redUp={redUp}
                     tvSymbol={detail.tvSymbol}
                     rangeKey={rangeKey}
-                    onRangeChange={setRangeKey}
+                    onRangeChange={handleRangeChange}
                     loading={loading}
+                    intradayNoteZh={detail.intradayNoteZh}
                   />
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
                     <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-4">

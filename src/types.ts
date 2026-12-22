@@ -109,11 +109,16 @@ export interface TdSequentialPoint {
   type: 'up' | 'down';
   count: number;
   close: number;
+  high: number;
+  low: number;
+  completedNine?: boolean;
 }
 
 export interface TdSequentialSummary {
   currentType: 'up' | 'down' | 'none';
   currentCount: number;
+  visibleOnChart?: boolean;
+  completedCount?: number;
   shortTagZh: string;
   statusZh: string;
   action: 'buy' | 'sell' | 'neutral';
@@ -219,6 +224,7 @@ export interface TechnicalSummary {
   };
   tdSequential?: {
     series: TdSequentialPoint[];
+    rawSeries?: TdSequentialPoint[];
     summary: TdSequentialSummary | null;
   };
   ichimoku?: IchimokuData;

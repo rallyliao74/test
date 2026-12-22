@@ -4,10 +4,10 @@ import {
   ColorType,
   CrosshairMode,
   type IChartApi,
-  type SeriesMarker,
   type Time,
 } from 'lightweight-charts';
 import { BandCloudSeries } from '../lib/bandCloudSeries';
+import { TdMarkersSeries } from '../lib/tdMarkersSeries';
 import type { CandlePoint, TechnicalSummary } from '../types';
 
 interface CandleChartProps {
@@ -73,7 +73,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
   const [showSupertrend, setShowSupertrend] = useState(false);
   const [showBollinger, setShowBollinger] = useState(true);
   const [showTd9, setShowTd9] = useState(true);
-  const [tdOnlyHighCount, setTdOnlyHighCount] = useState(false);
+  const [tdDisplayMode, setTdDisplayMode] = useState<'moomoo' | 'all'>('moomoo');
   const [selectedMAs, setSelectedMAs] = useState<Record<number, boolean>>({
     10: false,
     20: false,
@@ -305,37 +305,35 @@ export const CandleChart: React.FC<CandleChartProps> = ({
       }))
     );
 
-    const tdSequentialSeries = technical.tdSequential?.series || [];
-    if (showTd9 && tdSequentialSeries.length > 0) {
-      const candleTimes = new Set(candles.map((c) => c.time));
-      const markers: SeriesMarker<Time>[] = tdSequentialSeries
-        .filter((pt) => candleTimes.has(pt.time) && (!tdOnlyHighCount || pt.count >= 7))
-        .map((pt) => {
-          const isUp = pt.type === 'up';
-          const isNine = pt.count === 9;
-          const isHigh = pt.count >= 7;
-          const color = isUp
-            ? isNine
-              ? '#fb7185'
-              : isHigh
-                ? '#fda4af'
-                : '#f43f5e'
-            : isNine
-              ? '#34d399'
-              : isHigh
-                ? '#6ee7b7'
-                : '#10b981';
+    const tdSource =
+      tdDisplayMode === 'all'
+        ? technical.tdSequential?.rawSeries || technical.tdSequential?.series || []
+        : technical.tdSequential?.series || [];
 
+    if (showTd9 && tdSource.length > 0) {
+      const candleByTime = new Map(candles.map((c) => [c.time, c]));
+      const tdPoints = tdSource
+        .filter((pt) => candleByTime.has(pt.time))
+        .map((pt) => {
+          const bar = candleByTime.get(pt.time)!;
           return {
             time: pt.time as Time,
-            position: isUp ? 'aboveBar' : 'belowBar',
-            color,
-            shape: isNine ? (isUp ? 'arrowDown' : 'arrowUp') : 'circle',
-            size: isNine ? 1.2 : 0.4,
-            text: isNine ? (isUp ? '高9' : '低9') : String(pt.count),
+            type: pt.type,
+            count: pt.count,
+            high: pt.high ?? bar.high,
+            low: pt.low ?? bar.low,
           };
         });
-      candleSeries.setMarkers(markers);
+
+      if (tdPoints.length > 0) {
+        const tdSeries = chart.addCustomSeries(new TdMarkersSeries(), {
+          upColor: '#fb7185',
+          downColor: '#2dd4bf',
+          nineColor: '#e879f9',
+          nineBg: 'rgba(168, 85, 247, 0.28)',
+        });
+        tdSeries.setData(tdPoints);
+      }
     }
 
     // 3. User-selected K-line Moving Averages (MA10 / 20 / 30 / 60 / 120)
@@ -400,7 +398,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
     showSupertrend,
     showBollinger,
     showTd9,
-    tdOnlyHighCount,
+    tdDisplayMode,
     selectedMAs,
     mode,
   ]);
@@ -520,7 +518,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
               onClick={() => setShowTd9((v) => !v)}
               className={`px-2.5 py-1 rounded-md border transition-colors ${
                 showTd9
-                  ? 'border-rose-400/60 bg-rose-500/20 text-rose-200 font-semibold'
+                  ? 'border-fuchsia-400/60 bg-fuchsia-500/20 text-fuchsia-200 font-semibold'
                   : 'border-slate-700/80 text-slate-400 hover:text-slate-200'
               }`}
             >
@@ -528,10 +526,11 @@ export const CandleChart: React.FC<CandleChartProps> = ({
             </button>
             {showTd9 && (
               <button
-                onClick={() => setTdOnlyHighCount((v) => !v)}
-                className="px-2 py-1 text-[11px] rounded-md border border-slate-700 bg-slate-900 text-slate-300 hover:text-white"
+                onClick={() => setTdDisplayMode((m) => (m === 'moomoo' ? 'all' : 'moomoo'))}
+                className="px-2 py-1 text-[11px] rounded-md border border-slate-700 bg-slate-900 text-slate-200 hover:border-fuchsia-400/50"
+                title="moomoo 標準：歷史只留完整 1–9，進行中滿 6 才預告顯示；顯示全部：顯示所有 1–9 原始計數"
               >
-                {tdOnlyHighCount ? '僅 7-9 轉' : '全 1-9 轉'}
+                {tdDisplayMode === 'moomoo' ? '標準 (滿6預警/完整9)' : '顯示全部計數'}
               </button>
             )}
           </div>
@@ -602,7 +601,9 @@ export const CandleChart: React.FC<CandleChartProps> = ({
               <span className="text-violet-300">布林通道 (20,2)：紫帶 ±2σ＋琥珀中軌</span>
             )}
             {showTd9 && (
-              <span className="text-rose-300">神奇九轉：上紅 高1–高9 ／ 下綠 低1–低9</span>
+              <span className="text-fuchsia-300">
+                神奇九轉（moomoo 規則）：上漲橘紅 1–8 ／ 下跌青綠 1–8 ／ 關鍵 9 亮紫標示
+              </span>
             )}
           </div>
         </div>

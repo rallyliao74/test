@@ -367,21 +367,23 @@ export const TechnicalSummaryPanel: React.FC<TechnicalSummaryPanelProps> = ({
           <div className="flex items-start justify-between gap-2">
             <div>
               <h4 className="text-sm font-bold text-white flex items-center gap-1.5">
-                <Sparkles className="w-4 h-4 text-rose-400" />
-                神奇九轉 (TD Sequential)
+                <Sparkles className="w-4 h-4 text-fuchsia-400" />
+                神奇九轉 (TD Sequential · moomoo 規則)
               </h4>
               <p className="text-[11px] text-slate-400 mt-0.5">
-                連續收盤價高於／低於 4 日前收盤價計數，達第 9 轉為關鍵反轉觀察點
+                歷史僅留完整 1–9 結構；當前進行中達第 6 轉起於圖表預告顯示，未達 6 轉自動隱藏
               </p>
             </div>
             {td && (
               <span
                 className={`px-3 py-1 rounded-lg border text-xs font-bold whitespace-nowrap ${
-                  td.currentType === 'up'
-                    ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
-                    : td.currentType === 'down'
-                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                      : 'bg-slate-800 border-slate-700 text-slate-300'
+                  td.currentCount === 9
+                    ? 'bg-fuchsia-500/20 border-fuchsia-400/60 text-fuchsia-200'
+                    : td.currentType === 'up'
+                      ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                      : td.currentType === 'down'
+                        ? 'bg-teal-500/15 border-teal-500/40 text-teal-300'
+                        : 'bg-slate-800 border-slate-700 text-slate-300'
                 }`}
               >
                 {td.shortTagZh}
@@ -396,14 +398,14 @@ export const TechnicalSummaryPanel: React.FC<TechnicalSummaryPanelProps> = ({
                   const filled = td.currentType !== 'none' && n <= td.currentCount;
                   const isCurrent = td.currentType !== 'none' && n === td.currentCount;
                   const bgClass = !filled
-                    ? 'bg-slate-950 border-slate-800 text-slate-600'
-                    : td.currentType === 'up'
-                      ? n === 9
-                        ? 'bg-rose-500 border-rose-400 text-white font-extrabold'
-                        : 'bg-rose-500/25 border-rose-500/50 text-rose-200 font-bold'
-                      : n === 9
-                        ? 'bg-emerald-500 border-emerald-400 text-slate-950 font-extrabold'
-                        : 'bg-emerald-500/25 border-emerald-500/50 text-emerald-200 font-bold';
+                    ? n >= 6
+                      ? 'bg-slate-950 border-slate-700/90 text-slate-500'
+                      : 'bg-slate-950 border-slate-800 text-slate-600'
+                    : n === 9
+                      ? 'bg-fuchsia-500/35 border-fuchsia-400 text-fuchsia-100 font-extrabold'
+                      : td.currentType === 'up'
+                        ? 'bg-rose-500/25 border-rose-500/50 text-rose-200 font-bold'
+                        : 'bg-teal-500/25 border-teal-500/50 text-teal-200 font-bold';
                   return (
                     <div
                       key={n}
@@ -419,23 +421,23 @@ export const TechnicalSummaryPanel: React.FC<TechnicalSummaryPanelProps> = ({
 
               <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-3 text-xs space-y-1.5">
                 <div className="text-slate-200 font-medium">{td.statusZh}</div>
-                {td.lastNine ? (
-                  <div className="text-slate-400 flex items-center justify-between">
-                    <span>最近一次完整九轉：</span>
+                <div className="text-slate-400 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    區間完整九轉：
+                    <strong className="font-mono text-fuchsia-300 ml-1">
+                      {td.completedCount ?? 0} 次
+                    </strong>
+                  </span>
+                  {td.lastNine ? (
                     <span className="font-mono text-slate-200">
-                      <strong
-                        className={
-                          td.lastNine.type === 'up' ? 'text-rose-300' : 'text-emerald-300'
-                        }
-                      >
-                        {td.lastNine.labelZh}
-                      </strong>{' '}
-                      （{td.lastNine.time} · 收 {formatRawNumber(td.lastNine.close)}）
+                      最近：
+                      <strong className="text-fuchsia-300">{td.lastNine.labelZh}</strong>（
+                      {td.lastNine.time} · 收 {formatRawNumber(td.lastNine.close)}）
                     </span>
-                  </div>
-                ) : (
-                  <div className="text-slate-500">近期區間尚未出現完整第 9 轉訊號</div>
-                )}
+                  ) : (
+                    <span className="text-slate-500">近期尚無完整 9 轉</span>
+                  )}
+                </div>
               </div>
             </>
           ) : (

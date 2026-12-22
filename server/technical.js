@@ -265,52 +265,114 @@ export function computeBollingerBands(candles, period = 20, mult = 2) {
 }
 
 /**
- * 2. 神奇九轉 (TD Sequential 9-Count Setup)
+ * 2. 神奇九轉 (TD Sequential 9-Count Setup — 對齊 moomoo / 富途牛牛官方規則)
+ * - 觸發條件：上漲 close[i] > close[i-4]；下跌 close[i] < close[i-4]
+ * - 顯示過濾規則（series）：
+ *   1. 歷史已結束序列：僅完整連續達 9 根 (1..9) 才永久保留顯示；若於 1..8 中斷則整段隱藏。
+ *   2. 最新進行中序列（含最後一根 K 線）：連續達第 6 根起開始預告顯示 (1..6 / 1..7 / 1..8)；未滿 6 根隱藏。
+ * - rawSeries 保留全部原始計數，供使用者手動切換「顯示全部」檢視。
  */
 export function computeTdSequential(candles) {
   if (!Array.isArray(candles) || candles.length < 5) {
-    return { series: [], summary: null };
+    return { series: [], rawSeries: [], summary: null };
   }
 
-  const series = [];
-  let upCount = 0;
-  let downCount = 0;
-  let lastNine = null;
+  const runs = [];
+  let currentRun = [];
+  let currentDir = null; // 'up' | 'down' | null
+
+  const flushRun = () => {
+    if (currentRun.length > 0) {
+      runs.push({ type: currentDir, points: currentRun });
+      currentRun = [];
+    }
+  };
 
   for (let i = 4; i < candles.length; i++) {
     const cur = candles[i];
     const ref4 = candles[i - 4];
 
     if (cur.close > ref4.close) {
-      downCount = 0;
-      upCount = upCount >= 9 ? 1 : upCount + 1;
-      const point = { time: cur.time, type: 'up', count: upCount, close: cur.close };
-      series.push(point);
-      if (upCount === 9) {
-        lastNine = { type: 'up', labelZh: '高 9', time: cur.time, close: cur.close };
+      if (currentDir !== 'up' || currentRun.length >= 9) {
+        flushRun();
+        currentDir = 'up';
+      }
+      currentRun.push({
+        time: cur.time,
+        type: 'up',
+        count: currentRun.length + 1,
+        close: cur.close,
+        high: cur.high,
+        low: cur.low,
+      });
+      if (currentRun.length === 9) {
+        flushRun();
+        currentDir = null;
       }
     } else if (cur.close < ref4.close) {
-      upCount = 0;
-      downCount = downCount >= 9 ? 1 : downCount + 1;
-      const point = { time: cur.time, type: 'down', count: downCount, close: cur.close };
-      series.push(point);
-      if (downCount === 9) {
-        lastNine = { type: 'down', labelZh: '低 9', time: cur.time, close: cur.close };
+      if (currentDir !== 'down' || currentRun.length >= 9) {
+        flushRun();
+        currentDir = 'down';
+      }
+      currentRun.push({
+        time: cur.time,
+        type: 'down',
+        count: currentRun.length + 1,
+        close: cur.close,
+        high: cur.high,
+        low: cur.low,
+      });
+      if (currentRun.length === 9) {
+        flushRun();
+        currentDir = null;
       }
     } else {
-      upCount = 0;
-      downCount = 0;
+      flushRun();
+      currentDir = null;
+    }
+  }
+  flushRun();
+
+  const latestCandle = candles[candles.length - 1];
+  const rawSeries = [];
+  const series = [];
+  let lastNine = null;
+  let completedCount = 0;
+
+  for (const run of runs) {
+    const isCompleted = run.points.length === 9;
+    const isActiveTail =
+      run.points.length > 0 && run.points[run.points.length - 1].time === latestCandle.time;
+    const shouldShowInMoomoo = isCompleted || (isActiveTail && run.points.length >= 6);
+
+    if (isCompleted) {
+      completedCount += 1;
+      const ninePt = run.points[8];
+      lastNine = {
+        type: run.type,
+        labelZh: run.type === 'up' ? '高 9' : '低 9',
+        time: ninePt.time,
+        close: ninePt.close,
+      };
+    }
+
+    for (const pt of run.points) {
+      const enriched = { ...pt, completedNine: isCompleted };
+      rawSeries.push(enriched);
+      if (shouldShowInMoomoo) {
+        series.push(enriched);
+      }
     }
   }
 
-  const latestCandle = candles[candles.length - 1];
   const latestPoint =
-    series.length && series[series.length - 1].time === latestCandle.time
-      ? series[series.length - 1]
+    rawSeries.length && rawSeries[rawSeries.length - 1].time === latestCandle.time
+      ? rawSeries[rawSeries.length - 1]
       : null;
 
   let currentType = 'none';
   let currentCount = 0;
+  let visibleOnChart = false;
   let statusZh = '目前無連續九轉序列';
   let action = 'neutral';
   let actionZh = '中立';
@@ -318,42 +380,46 @@ export function computeTdSequential(candles) {
   if (latestPoint) {
     currentType = latestPoint.type;
     currentCount = latestPoint.count;
+    visibleOnChart = currentCount >= 6;
     if (currentType === 'up') {
       if (currentCount === 9) {
-        statusZh = '已觸發【高 9】上漲衰竭轉折警示';
+        statusZh = '已觸發【高 9】上漲衰竭轉折警示（圖表已定型顯示 1–9）';
         action = 'sell';
         actionZh = '高 9 賣出警示';
-      } else if (currentCount >= 7) {
-        statusZh = `上漲結構 高 ${currentCount}（逼近高 9，留意短線獲利調節）`;
-        action = 'neutral';
-        actionZh = `高 ${currentCount} 接近轉折`;
+      } else if (currentCount >= 6) {
+        statusZh = `上漲結構 高 ${currentCount}（已達 6 轉預警門檻，圖表預告顯示 1–${currentCount}）`;
+        action = currentCount >= 8 ? 'neutral' : 'buy';
+        actionZh = `高 ${currentCount} 預警中`;
       } else {
-        statusZh = `上漲結構 高 ${currentCount}（多頭延續中）`;
-        action = 'buy';
-        actionZh = `高 ${currentCount} 偏多`;
+        statusZh = `底層上漲計數 第 ${currentCount} 轉（未滿 6 轉，moomoo 標準圖表隱藏以濾除雜訊）`;
+        action = 'neutral';
+        actionZh = `醞釀中 (高${currentCount})`;
       }
     } else {
       if (currentCount === 9) {
-        statusZh = '已觸發【低 9】下跌止跌反彈轉折訊號';
+        statusZh = '已觸發【低 9】下跌止跌反彈轉折訊號（圖表已定型顯示 1–9）';
         action = 'buy';
         actionZh = '低 9 反彈買訊';
-      } else if (currentCount >= 7) {
-        statusZh = `下跌結構 低 ${currentCount}（逼近低 9，留意止跌低接機會）`;
-        action = 'neutral';
-        actionZh = `低 ${currentCount} 接近反彈`;
+      } else if (currentCount >= 6) {
+        statusZh = `下跌結構 低 ${currentCount}（已達 6 轉預警門檻，圖表預告顯示 1–${currentCount}）`;
+        action = currentCount >= 8 ? 'neutral' : 'sell';
+        actionZh = `低 ${currentCount} 預警中`;
       } else {
-        statusZh = `下跌結構 低 ${currentCount}（空頭壓回中）`;
-        action = 'sell';
-        actionZh = `低 ${currentCount} 偏空`;
+        statusZh = `底層下跌計數 第 ${currentCount} 轉（未滿 6 轉，moomoo 標準圖表隱藏以濾除雜訊）`;
+        action = 'neutral';
+        actionZh = `醞釀中 (低${currentCount})`;
       }
     }
   }
 
   return {
     series,
+    rawSeries,
     summary: {
       currentType,
       currentCount,
+      visibleOnChart,
+      completedCount,
       shortTagZh:
         currentType === 'up'
           ? `高 ${currentCount}`
@@ -788,7 +854,7 @@ export function computeTechnicalSummary(candles) {
       oscillators: [],
       pivots: null,
       bollinger: { series: [], summary: null },
-      tdSequential: { series: [], summary: null },
+      tdSequential: { series: [], rawSeries: [], summary: null },
       ichimoku: { tenkan: [], kijun: [], cloud: [], summary: null },
       emaRibbon: { lines: [], summary: null },
       vegasTunnel: { ema12: [], tunnel1: [], tunnel2: [], summary: null },

@@ -3,14 +3,33 @@
 @tailwind utilities;
 
 @layer base {
-  html {
+  html,
+  body {
     font-family: 'Noto Sans TC', Inter, system-ui, -apple-system, sans-serif;
     color-scheme: dark;
+    touch-action: pan-y;
+    overscroll-behavior-x: none;
+    -webkit-text-size-adjust: 100%;
+    overflow-x: hidden;
+  }
+
+  button,
+  a {
+    touch-action: manipulation;
   }
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* K 線圖表專屬互動區：將所有單指上下左右拖曳與雙指縮放交由圖表處理，不影響外部頁面 */
+.kline-chart-surface {
+  touch-action: none;
+  overscroll-behavior: contain;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 /* Custom thin dark scrollbar */

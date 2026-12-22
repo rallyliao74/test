@@ -104,8 +104,27 @@ export const CandleChart: React.FC<CandleChartProps> = ({
         horzLines: { color: '#1e293b' },
       },
       crosshair: { mode: CrosshairMode.Normal },
-      rightPriceScale: { borderColor: '#334155' },
+      rightPriceScale: {
+        borderColor: '#334155',
+        scaleMargins: { top: 0.1, bottom: 0.18 },
+      },
       timeScale: { borderColor: '#334155', timeVisible: false, rightOffset: showIchimoku ? 8 : 3 },
+      handleScroll: {
+        mouseWheel: true,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: true,
+      },
+      handleScale: {
+        mouseWheel: true,
+        pinch: true,
+        axisPressedMouseMove: { time: true, price: true },
+        axisDoubleClickReset: { time: true, price: true },
+      },
+      kineticScroll: {
+        touch: true,
+        mouse: false,
+      },
       width: el.clientWidth,
       height: 430,
     });
@@ -424,6 +443,12 @@ export const CandleChart: React.FC<CandleChartProps> = ({
     );
 
     chart.timeScale().fitContent();
+    // 初始自動貼齊完成後解鎖價格軸 autoScale，讓使用者可直接上下＋左右自由移動 K 線
+    const unlockPanRaf = requestAnimationFrame(() => {
+      if (chartRef.current === chart) {
+        chart.priceScale('right').applyOptions({ autoScale: false });
+      }
+    });
 
     const resizeObserver = new ResizeObserver((entries) => {
       if (entries[0] && chartRef.current) {
@@ -433,6 +458,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
     resizeObserver.observe(el);
 
     return () => {
+      cancelAnimationFrame(unlockPanRaf);
       resizeObserver.disconnect();
       chart.remove();
       chartRef.current = null;
@@ -452,6 +478,18 @@ export const CandleChart: React.FC<CandleChartProps> = ({
     selectedMAs,
     mode,
   ]);
+
+  const handleResetView = () => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    chart.priceScale('right').applyOptions({ autoScale: true });
+    chart.timeScale().fitContent();
+    requestAnimationFrame(() => {
+      if (chartRef.current === chart) {
+        chart.priceScale('right').applyOptions({ autoScale: false });
+      }
+    });
+  };
 
   const tvIframeSrc = tvSymbol
     ? `https://s.tradingview.com/widgetembed/?symbol=${encodeURIComponent(
@@ -483,29 +521,40 @@ export const CandleChart: React.FC<CandleChartProps> = ({
             ))}
         </div>
 
-        <div className="flex items-center gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800">
-          <button
-            onClick={() => setMode('native')}
-            className={`px-2.5 py-1 text-xs rounded-md transition-colors ${
-              mode === 'native'
-                ? 'bg-slate-800 text-white font-medium'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            自選指標 K 線圖
-          </button>
-          {tvSymbol && (
+        <div className="flex items-center gap-1.5">
+          {mode === 'native' && (
             <button
-              onClick={() => setMode('tv')}
+              onClick={handleResetView}
+              className="px-2.5 py-1 text-xs rounded-md border border-slate-700/80 bg-slate-950 text-slate-300 hover:text-white hover:border-slate-500 transition-colors"
+              title="重新置中 K 線與價格軸視角"
+            >
+              重置視角
+            </button>
+          )}
+          <div className="flex items-center gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800">
+            <button
+              onClick={() => setMode('native')}
               className={`px-2.5 py-1 text-xs rounded-md transition-colors ${
-                mode === 'tv'
+                mode === 'native'
                   ? 'bg-slate-800 text-white font-medium'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              進階畫線圖
+              自選指標 K 線圖
             </button>
-          )}
+            {tvSymbol && (
+              <button
+                onClick={() => setMode('tv')}
+                className={`px-2.5 py-1 text-xs rounded-md transition-colors ${
+                  mode === 'tv'
+                    ? 'bg-slate-800 text-white font-medium'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                進階畫線圖
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -651,8 +700,11 @@ export const CandleChart: React.FC<CandleChartProps> = ({
               載入 K 線與飄帶指標資料中…
             </div>
           )}
-          <div ref={containerRef} className="w-full h-[430px]" />
+          <div ref={containerRef} className="kline-chart-surface w-full h-[430px]" />
           <div className="px-4 py-1.5 border-t border-slate-800/80 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
+            <span className="text-slate-500">
+              K 線操作：單指上下左右移動 · 雙指放大縮小 · 上下頁面已鎖定防誤縮放
+            </span>
             {showIchimoku && (
               <span className="text-emerald-300">
                 一目均衡表：綠雲多頭／紅雲空頭（向右延伸 26 交易日）＋轉換線(藍)／基準線(橘)

@@ -7,6 +7,7 @@ import {
   getMarketOverview,
   searchInstruments,
 } from './server/marketData.js';
+import { getScreenerUniverse } from './server/screener.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -25,6 +26,45 @@ app.get('/api/markets/overview', async (_req, res) => {
   } catch (err) {
     console.error('Overview error:', err);
     res.status(500).json({ error: '無法取得市場總覽資料，請稍後再試。' });
+  }
+});
+
+app.get('/api/markets/quotes', async (req, res) => {
+  try {
+    const raw = String(req.query.symbols || '').trim();
+    if (!raw) return res.json({ quotes: {} });
+    const symbols = [...new Set(raw.split(',').map((s) => s.trim()).filter(Boolean))].slice(0, 30);
+    const entries = await Promise.all(
+      symbols.map(async (sym) => {
+        const detail = await getInstrumentDetail(sym, '6m');
+        return [
+          detail.symbol,
+          {
+            symbol: detail.symbol,
+            nameZh: detail.nameZh,
+            market: detail.market,
+            currency: detail.currency,
+            quote: detail.quote,
+            sparkline: detail.sparkline,
+            technicalRating: detail.technical.overall,
+          },
+        ];
+      })
+    );
+    res.json({ quotes: Object.fromEntries(entries) });
+  } catch (err) {
+    console.error('Batch quotes error:', err);
+    res.status(500).json({ error: '批次報價查詢失敗。' });
+  }
+});
+
+app.get('/api/screener', async (_req, res) => {
+  try {
+    const data = await getScreenerUniverse();
+    res.json(data);
+  } catch (err) {
+    console.error('Screener error:', err);
+    res.status(500).json({ error: '無法載入股票篩選器資料。' });
   }
 });
 

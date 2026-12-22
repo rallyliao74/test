@@ -18,6 +18,7 @@ import {
   Bell,
   CalendarDays,
   ExternalLink,
+  Filter,
   LogIn,
   LogOut,
   RefreshCw,
@@ -32,6 +33,7 @@ import type {
   MarketNote,
   PortfolioHolding,
   PriceAlert,
+  SavedScreener,
   WatchlistItem,
 } from './types';
 import {
@@ -59,8 +61,10 @@ import { InstrumentDetailModal } from './components/InstrumentDetailModal';
 import { PortfolioView } from './components/PortfolioView';
 import { CalendarView } from './components/CalendarView';
 import { AlertsView } from './components/AlertsView';
+import { ScreenerView } from './components/ScreenerView';
+import { DEFAULT_WATCHLIST_GROUPS, WatchlistView } from './components/WatchlistView';
 
-type MainTab = 'markets' | 'watchlist' | 'portfolio' | 'calendar' | 'alerts';
+type MainTab = 'markets' | 'screener' | 'watchlist' | 'portfolio' | 'calendar' | 'alerts';
 type MarketFilter = 'all' | 'index' | 'tw_stock' | 'tw_etf' | 'us_stock' | 'us_etf';
 
 export default function App() {
@@ -71,6 +75,7 @@ export default function App() {
   } | null>(null);
 
   const [instruments, setInstruments] = useState<InstrumentOverview[]>([]);
+  const [extraQuotes, setExtraQuotes] = useState<Record<string, InstrumentOverview>>({});
   const [usdTwdRate, setUsdTwdRate] = useState(32.45);
   const [marketUpdatedAt, setMarketUpdatedAt] = useState('');
   const [loadingMarkets, setLoadingMarkets] = useState(true);
@@ -81,10 +86,12 @@ export default function App() {
   const [holdings, setHoldings] = useState<PortfolioHolding[]>([]);
   const [alerts, setAlerts] = useState<PriceAlert[]>([]);
   const [notes, setNotes] = useState<MarketNote[]>([]);
+  const [savedScreeners, setSavedScreeners] = useState<SavedScreener[]>([]);
 
   // UI state
   const [activeTab, setActiveTab] = useState<MainTab>('markets');
   const [marketFilter, setMarketFilter] = useState<MarketFilter>('all');
+  const [sidebarWatchMarket, setSidebarWatchMarket] = useState<'ALL' | 'TW' | 'US'>('ALL');
   const [redUp, setRedUp] = useState(true); // 台灣習慣：紅漲綠跌
   const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
 
@@ -142,6 +149,7 @@ export default function App() {
         setHoldings([]);
         setAlerts([]);
         setNotes([]);
+        setSavedScreeners([]);
         return;
       }
       setAuthBanner(null);
@@ -191,6 +199,17 @@ export default function App() {
             setNotes(rows);
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'marketNotes')
+        ),
+        onSnapshot(
+          query(collection(db, 'savedScreeners'), where('ownerId', '==', uid)),
+          (snap) => {
+            const rows = snap.docs.map(
+              (d) => ({ id: d.id, ...(d.data() as Omit<SavedScreener, 'id'>) })
+            );
+            rows.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+            setSavedScreeners(rows);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'savedScreeners')
         )
       );
     });
@@ -200,6 +219,32 @@ export default function App() {
       unsubAuth();
     };
   }, []);
+
+  // Dynamically fetch live quotes for any watchlist / holding / alert symbols outside main overview
+  useEffect(() => {
+    const known = new Set(instruments.map((i) => i.symbol));
+    const needed = new Set<string>();
+    for (const w of watchlists) if (!known.has(w.symbol)) needed.add(w.symbol);
+    for (const h of holdings) if (!known.has(h.symbol)) needed.add(h.symbol);
+    for (const a of alerts) if (!known.has(a.symbol)) needed.add(a.symbol);
+
+    const missing = [...needed].filter((s) => !extraQuotes[s]);
+    if (missing.length === 0) return;
+
+    let cancelled = false;
+    fetch(`/api/markets/quotes?symbols=${encodeURIComponent(missing.slice(0, 30).join(','))}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.quotes) {
+          setExtraQuotes((prev) => ({ ...prev, ...data.quotes }));
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [watchlists, holdings, alerts, instruments, extraQuotes]);
 
   // Search debounce
   useEffect(() => {
@@ -239,11 +284,12 @@ export default function App() {
     return null;
   };
 
-  // CRUD handlers
+  // Watchlist CRUD
   const handleToggleWatchlist = async (item: {
     symbol: string;
     market: string;
     nameZh: string;
+    group?: string;
   }) => {
     const currentUser = await ensureSignedIn();
     if (!currentUser) return;
@@ -258,6 +304,7 @@ export default function App() {
           symbol: item.symbol,
           market: item.market,
           nameZh: item.nameZh.slice(0, 80),
+          group: (item.group || '').slice(0, 40),
           note: '',
           createdAt: new Date().toISOString(),
         });
@@ -267,6 +314,122 @@ export default function App() {
     }
   };
 
+  const handleAddWatchlist = async (item: {
+    symbol: string;
+    market: string;
+    nameZh: string;
+    group: string;
+    note?: string;
+  }) => {
+    const currentUser = await ensureSignedIn();
+    if (!currentUser) return;
+
+    const existing = watchlists.find((w) => w.symbol === item.symbol);
+    try {
+      if (existing) {
+        await updateDoc(doc(db, 'watchlists', existing.id), {
+          group: item.group.slice(0, 40),
+        });
+      } else {
+        await addDoc(collection(db, 'watchlists'), {
+          ownerId: currentUser.uid,
+          symbol: item.symbol,
+          market: item.market,
+          nameZh: item.nameZh.slice(0, 80),
+          group: item.group.slice(0, 40),
+          note: (item.note || '').slice(0, 300),
+          createdAt: new Date().toISOString(),
+        });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'watchlists');
+    }
+  };
+
+  const handleBatchAddWatchlist = async (
+    items: { symbol: string; market: string; nameZh: string }[],
+    group: string
+  ) => {
+    const currentUser = await ensureSignedIn();
+    if (!currentUser) return;
+    const cleanGroup = group.slice(0, 40);
+    for (const item of items) {
+      const existing = watchlists.find((w) => w.symbol === item.symbol);
+      try {
+        if (existing) {
+          await updateDoc(doc(db, 'watchlists', existing.id), { group: cleanGroup });
+        } else {
+          await addDoc(collection(db, 'watchlists'), {
+            ownerId: currentUser.uid,
+            symbol: item.symbol,
+            market: item.market,
+            nameZh: item.nameZh.slice(0, 80),
+            group: cleanGroup,
+            note: '',
+            createdAt: new Date().toISOString(),
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'watchlists');
+      }
+    }
+  };
+
+  const handleUpdateWatchlistItem = async (
+    id: string,
+    updates: { group?: string; note?: string }
+  ) => {
+    if (!auth.currentUser) return;
+    try {
+      const payload: Record<string, string> = {};
+      if (updates.group !== undefined) payload.group = updates.group.slice(0, 40);
+      if (updates.note !== undefined) payload.note = updates.note.slice(0, 300);
+      await updateDoc(doc(db, 'watchlists', id), payload);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `watchlists/${id}`);
+    }
+  };
+
+  const handleRemoveWatchlist = async (item: WatchlistItem) => {
+    if (!auth.currentUser) return;
+    try {
+      await deleteDoc(doc(db, 'watchlists', item.id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `watchlists/${item.id}`);
+    }
+  };
+
+  // Saved Screeners CRUD
+  const handleSaveScreener = async (payload: {
+    name: string;
+    market: 'ALL' | 'TW' | 'US';
+    filtersJson: string;
+  }) => {
+    const currentUser = await ensureSignedIn();
+    if (!currentUser) return;
+    try {
+      await addDoc(collection(db, 'savedScreeners'), {
+        ownerId: currentUser.uid,
+        name: payload.name.slice(0, 80),
+        market: payload.market,
+        filtersJson: payload.filtersJson.slice(0, 2000),
+        createdAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'savedScreeners');
+    }
+  };
+
+  const handleDeleteScreener = async (id: string) => {
+    if (!auth.currentUser) return;
+    try {
+      await deleteDoc(doc(db, 'savedScreeners', id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `savedScreeners/${id}`);
+    }
+  };
+
+  // Holdings CRUD
   const handleAddHolding = async (payload: {
     symbol: string;
     market: string;
@@ -304,6 +467,7 @@ export default function App() {
     }
   };
 
+  // Alerts CRUD
   const handleCreateAlert = async (payload: {
     symbol: string;
     market: string;
@@ -351,6 +515,7 @@ export default function App() {
     }
   };
 
+  // Notes CRUD
   const handleCreateNote = async (payload: {
     symbol: string;
     title: string;
@@ -385,10 +550,28 @@ export default function App() {
   };
 
   const watchedSet = useMemo(() => new Set(watchlists.map((w) => w.symbol)), [watchlists]);
-  const bySymbol = useMemo(
-    () => new Map(instruments.map((i) => [i.symbol, i])),
-    [instruments]
-  );
+
+  const quoteMap = useMemo(() => {
+    const map = new Map<string, InstrumentOverview>();
+    for (const [k, v] of Object.entries(extraQuotes)) map.set(k, v);
+    for (const i of instruments) map.set(i.symbol, i);
+    return map;
+  }, [instruments, extraQuotes]);
+
+  const availableGroups = useMemo(() => {
+    const set = new Set<string>(DEFAULT_WATCHLIST_GROUPS);
+    for (const w of watchlists) {
+      if (w.group && w.group.trim()) set.add(w.group.trim());
+    }
+    return [...set];
+  }, [watchlists]);
+
+  const sidebarWatchlists = useMemo(() => {
+    return watchlists.filter((w) => {
+      if (sidebarWatchMarket === 'ALL') return true;
+      return w.market === sidebarWatchMarket;
+    });
+  }, [watchlists, sidebarWatchMarket]);
 
   const filteredInstruments = useMemo(() => {
     if (marketFilter === 'all') return instruments;
@@ -409,19 +592,21 @@ export default function App() {
   const triggeredAlertsCount = useMemo(() => {
     return alerts.filter((a) => {
       if (!a.active) return false;
-      const cur = bySymbol.get(a.symbol)?.quote.price;
+      const cur = quoteMap.get(a.symbol)?.quote.price;
       if (cur === undefined) return false;
       return (
         (a.condition === 'above' && cur >= a.targetPrice) ||
         (a.condition === 'below' && cur <= a.targetPrice)
       );
     }).length;
-  }, [alerts, bySymbol]);
+  }, [alerts, quoteMap]);
 
   const keyIndices = useMemo(
     () => instruments.filter((i) => i.category === 'index' || i.category === 'fx'),
     [instruments]
   );
+
+  const combinedInstruments = useMemo(() => [...quoteMap.values()], [quoteMap]);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
@@ -444,7 +629,7 @@ export default function App() {
               <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-white leading-tight">
                 台美股投資視界
               </h1>
-              <p className="text-[11px] text-slate-400">私人金融行情・技術摘要・投資組合</p>
+              <p className="text-[11px] text-slate-400">私人金融行情・股票篩選器・投資組合</p>
             </div>
           </div>
 
@@ -552,6 +737,7 @@ export default function App() {
           <div className="max-w-[1440px] mx-auto px-4 flex items-center gap-1 overflow-x-auto">
             {[
               { id: 'markets', label: '市場行情總覽', icon: TrendingUp },
+              { id: 'screener', label: '股票篩選器', icon: Filter },
               { id: 'watchlist', label: `我的自選股 (${watchlists.length})`, icon: Star },
               { id: 'portfolio', label: `投資組合 (${holdings.length})`, icon: Wallet },
               { id: 'calendar', label: '財經與財報日曆', icon: CalendarDays },
@@ -691,9 +877,13 @@ export default function App() {
                       </button>
                     ))}
                   </div>
-                  <span className="text-[11px] text-slate-400">
-                    點擊任意列開啟互動 K 線圖與完整技術摘要
-                  </span>
+                  <button
+                    onClick={() => setActiveTab('screener')}
+                    className="text-xs font-semibold text-amber-400 hover:text-amber-300 inline-flex items-center gap-1"
+                  >
+                    <Filter className="w-3.5 h-3.5" />
+                    開啟多因子選股器 →
+                  </button>
                 </div>
 
                 <div className="overflow-x-auto">
@@ -829,48 +1019,79 @@ export default function App() {
               </div>
             </div>
 
-            {/* Right 4 cols: Watchlist Quick Panel + Movers + Upcoming Events */}
+            {/* Right 4 cols: Categorized Watchlist Quick Panel + Movers + Upcoming Events */}
             <div className="lg:col-span-4 space-y-5">
-              {/* Sidebar Watchlist */}
+              {/* Sidebar Watchlist with TW / US Filter */}
               <div className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+                <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2">
                   <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
                     <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
-                    我的自選股速覽
+                    自選股速覽
                   </h3>
-                  <button
-                    onClick={() => setActiveTab('watchlist')}
-                    className="text-xs text-amber-400 hover:text-amber-300"
-                  >
-                    管理全部
-                  </button>
+                  <div className="flex items-center gap-1 text-[11px]">
+                    {(['ALL', 'TW', 'US'] as const).map((m) => (
+                      <button
+                        key={m}
+                        onClick={() => setSidebarWatchMarket(m)}
+                        className={`px-2 py-0.5 rounded font-medium ${
+                          sidebarWatchMarket === m
+                            ? 'bg-amber-500 text-slate-950 font-bold'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {m === 'ALL' ? '全部' : m === 'TW' ? '台股' : '美股'}
+                      </button>
+                    ))}
+                    <button
+                      onClick={() => setActiveTab('watchlist')}
+                      className="ml-1 text-amber-400 hover:text-amber-300"
+                    >
+                      管理
+                    </button>
+                  </div>
                 </div>
-                {watchlists.length === 0 ? (
+                {sidebarWatchlists.length === 0 ? (
                   <div className="p-5 text-center text-xs text-slate-400 space-y-2">
                     <p>
                       {user
-                        ? '尚未加入自選股，點擊左側行情表的星號即可追蹤。'
-                        : '點擊任意標的星號，或登入 Google 帳號同步您的跨裝置自選股。'}
+                        ? '此市場分類下尚無自選股，點擊左側星號或前往「股票篩選器」加入。'
+                        : '點擊任意標的星號，或登入 Google 帳號同步您的分類自選股。'}
                     </p>
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-800/70">
-                    {watchlists.slice(0, 8).map((w) => {
-                      const live = bySymbol.get(w.symbol);
+                    {sidebarWatchlists.slice(0, 8).map((w) => {
+                      const live = quoteMap.get(w.symbol);
                       return (
                         <button
                           key={w.id}
                           onClick={() => setSelectedSymbol(w.symbol)}
                           className="w-full px-4 py-2.5 flex items-center justify-between hover:bg-slate-800/50 text-left text-xs"
                         >
-                          <div>
-                            <div className="font-semibold text-slate-100">{w.nameZh}</div>
-                            <div className="text-[11px] font-mono text-slate-400">
-                              {getDisplayCode(w.symbol)}
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-100 flex items-center gap-1.5">
+                              <span
+                                className={`px-1 py-0.5 text-[10px] rounded ${
+                                  w.market === 'TW'
+                                    ? 'bg-amber-500/15 text-amber-300'
+                                    : 'bg-sky-500/15 text-sky-300'
+                                }`}
+                              >
+                                {w.market === 'TW' ? '台' : w.market === 'US' ? '美' : '匯'}
+                              </span>
+                              <span className="truncate">{live?.nameZh || w.nameZh}</span>
+                            </div>
+                            <div className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5 mt-0.5">
+                              <span>{getDisplayCode(w.symbol)}</span>
+                              {w.group && (
+                                <span className="font-sans px-1.5 py-0.2 rounded bg-slate-800 text-sky-300 text-[10px]">
+                                  {w.group}
+                                </span>
+                              )}
                             </div>
                           </div>
                           {live ? (
-                            <div className="text-right font-mono tabular-nums">
+                            <div className="text-right font-mono tabular-nums shrink-0 ml-2">
                               <div className="text-white font-semibold">
                                 {formatRawNumber(live.quote.price)}
                               </div>
@@ -879,7 +1100,7 @@ export default function App() {
                               </div>
                             </div>
                           ) : (
-                            <span className="text-slate-500">點擊查看</span>
+                            <span className="text-slate-500">載入中</span>
                           )}
                         </button>
                       );
@@ -973,101 +1194,38 @@ export default function App() {
           </div>
         )}
 
+        {activeTab === 'screener' && (
+          <ScreenerView
+            redUp={redUp}
+            watchedSet={watchedSet}
+            savedScreeners={savedScreeners}
+            availableGroups={availableGroups}
+            isSignedIn={Boolean(user)}
+            onSelectInstrument={(sym) => setSelectedSymbol(sym)}
+            onToggleWatchlist={handleToggleWatchlist}
+            onBatchAddWatchlist={handleBatchAddWatchlist}
+            onSaveScreener={handleSaveScreener}
+            onDeleteScreener={handleDeleteScreener}
+          />
+        )}
+
         {activeTab === 'watchlist' && (
-          <div className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-bold text-white flex items-center gap-2">
-                  <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
-                  我的台美股自選清單 ({watchlists.length})
-                </h2>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  支援在頂部搜尋列輸入任何台股四碼代碼（如 2357）或美股代碼（如 PLTR）加入追蹤
-                </p>
-              </div>
-            </div>
-            {watchlists.length === 0 ? (
-              <div className="p-12 text-center text-sm text-slate-400">
-                {user
-                  ? '您的自選股清單目前為空，請回到「市場行情總覽」或透過搜尋列點選星號加入標的。'
-                  : '登入 Google 帳號即可跨裝置保存您的個人台美股自選股清單。'}
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead className="bg-slate-950/70 text-slate-400 border-b border-slate-800">
-                    <tr>
-                      <th className="text-left px-4 py-2.5 font-medium">標的</th>
-                      <th className="text-right px-3 py-2.5 font-medium">最新價</th>
-                      <th className="text-right px-3 py-2.5 font-medium">漲跌幅</th>
-                      <th className="text-center px-3 py-2.5 font-medium">技術總評</th>
-                      <th className="text-right px-4 py-2.5 font-medium">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/70">
-                    {watchlists.map((w) => {
-                      const live = bySymbol.get(w.symbol);
-                      return (
-                        <tr
-                          key={w.id}
-                          onClick={() => setSelectedSymbol(w.symbol)}
-                          className="hover:bg-slate-800/40 cursor-pointer"
-                        >
-                          <td className="px-4 py-3">
-                            <div className="font-semibold text-white">{w.nameZh}</div>
-                            <div className="text-[11px] font-mono text-slate-400">
-                              {w.symbol}
-                            </div>
-                          </td>
-                          <td className="px-3 py-3 text-right font-mono tabular-nums text-white font-semibold">
-                            {live ? formatRawNumber(live.quote.price) : '點擊載入'}
-                          </td>
-                          <td
-                            className={`px-3 py-3 text-right font-mono tabular-nums font-semibold ${
-                              live ? getMoveTextClass(live.quote.change, redUp) : 'text-slate-500'
-                            }`}
-                          >
-                            {live ? `${formatSigned(live.quote.changePercent)}%` : '—'}
-                          </td>
-                          <td className="px-3 py-3 text-center">
-                            {live ? (
-                              <span
-                                className={`inline-block px-2 py-0.5 rounded border text-[11px] font-semibold ${getRatingBadgeClass(
-                                  live.technicalRating.code,
-                                  redUp
-                                )}`}
-                              >
-                                {live.technicalRating.labelZh}
-                              </span>
-                            ) : (
-                              '—'
-                            )}
-                          </td>
-                          <td
-                            className="px-4 py-3 text-right"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleToggleWatchlist(w);
-                            }}
-                          >
-                            <button className="px-2.5 py-1 rounded-lg border border-slate-700 text-slate-300 hover:text-rose-300 hover:border-rose-500/40">
-                              移除自選
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
+          <WatchlistView
+            watchlists={watchlists}
+            quoteMap={quoteMap}
+            redUp={redUp}
+            isSignedIn={Boolean(user)}
+            onSelectInstrument={(sym) => setSelectedSymbol(sym)}
+            onAddWatchlist={handleAddWatchlist}
+            onUpdateWatchlistItem={handleUpdateWatchlistItem}
+            onRemoveWatchlist={handleRemoveWatchlist}
+          />
         )}
 
         {activeTab === 'portfolio' && (
           <PortfolioView
             holdings={holdings}
-            instruments={instruments}
+            instruments={combinedInstruments}
             usdTwdRate={usdTwdRate}
             redUp={redUp}
             isSignedIn={Boolean(user)}
@@ -1091,7 +1249,7 @@ export default function App() {
         {activeTab === 'alerts' && (
           <AlertsView
             alerts={alerts}
-            instruments={instruments}
+            instruments={combinedInstruments}
             isSignedIn={Boolean(user)}
             onSelectInstrument={(sym) => setSelectedSymbol(sym)}
             onCreateAlert={handleCreateAlert}

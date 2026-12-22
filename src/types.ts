@@ -125,6 +125,7 @@ export interface WatchlistItem {
   symbol: string;
   market: string;
   nameZh: string;
+  group?: string;
   note?: string;
   createdAt: string;
 }
@@ -163,5 +164,43 @@ export interface MarketNote {
   content: string;
   sentiment: 'bullish' | 'neutral' | 'bearish';
   eventDate?: string;
+  createdAt: string;
+}
+
+export interface ScreenerRow {
+  symbol: string;
+  code: string;
+  market: 'TW' | 'US';
+  nameZh: string;
+  exchangeZh: string;
+  sectorZh: string;
+  industryZh: string;
+  currency: 'TWD' | 'USD';
+  price: number;
+  change: number;
+  changePercent: number;
+  volume: number;
+  marketCapB: number | null;
+  pe: number | null;
+  pb: number | null;
+  divYield: number | null;
+  peg: number | null;
+  beta: number | null;
+  return1m: number | null;
+  return3m: number | null;
+  distFrom52wHighPct: number | null;
+  rsi14: number | null;
+  technicalCode: 'strong_buy' | 'buy' | 'neutral' | 'sell' | 'strong_sell';
+  technicalLabelZh: string;
+  dataSource: string;
+  featuredRank: number;
+}
+
+export interface SavedScreener {
+  id: string;
+  ownerId: string;
+  name: string;
+  market: 'ALL' | 'TW' | 'US';
+  filtersJson: string;
   createdAt: string;
 }

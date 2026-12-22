@@ -1,16 +1,18 @@
 rules_version = '2';
 
 // Assumed Data Model:
-// - Collection watchlists (ID: auto) -> fields: ownerId: string (required, immutable, <=128), symbol: string (required, 3..32, regex), market: string (required, TW|US|FX), nameZh: string (required, 1..80), note: string (optional, <=300), createdAt: string (required, immutable, 10..40)
+// - Collection watchlists (ID: auto) -> fields: ownerId: string (required, immutable, <=128), symbol: string (required, 3..32, regex), market: string (required, TW|US|FX), nameZh: string (required, 1..80), group: string (optional, <=40), note: string (optional, <=300), createdAt: string (required, immutable, 10..40)
 // - Collection holdings (ID: auto) -> fields: ownerId: string (required, immutable, <=128), symbol: string (required, 3..32, regex), market: string (required, TW|US), nameZh: string (required, 1..80), shares: number (required, >0 && <=1e9), avgCost: number (required, >0 && <=1e8), currency: string (required, TWD|USD), note: string (optional, <=300), updatedAt: string (required, 10..40)
 // - Collection alerts (ID: auto) -> fields: ownerId: string (required, immutable, <=128), symbol: string (required, 3..32, regex), market: string (required, TW|US|FX), nameZh: string (required, 1..80), condition: string (required, above|below), targetPrice: number (required, >0 && <=1e8), note: string (optional, <=200), active: bool (required), createdAt: string (required, immutable, 10..40)
 // - Collection marketNotes (ID: auto) -> fields: ownerId: string (required, immutable, <=128), symbol: string (required, 1..32, regex), title: string (required, 1..120), content: string (required, 1..2000), sentiment: string (required, bullish|neutral|bearish), eventDate: string (optional, <=20), createdAt: string (required, immutable, 10..40)
+// - Collection savedScreeners (ID: auto) -> fields: ownerId: string (required, immutable, <=128), name: string (required, 1..80), market: string (required, ALL|TW|US), filtersJson: string (required, 2..2000), createdAt: string (required, immutable, 10..40)
 //
 // Access Matrix:
 // - watchlists: get/list: owner (resource.data.ownerId == request.auth.uid); create: owner (request.resource.data.ownerId == request.auth.uid); update: owner (immutable: ownerId, createdAt); delete: owner
 // - holdings: get/list: owner (resource.data.ownerId == request.auth.uid); create: owner (request.resource.data.ownerId == request.auth.uid); update: owner (immutable: ownerId); delete: owner
 // - alerts: get/list: owner (resource.data.ownerId == request.auth.uid); create: owner (request.resource.data.ownerId == request.auth.uid); update: owner (immutable: ownerId, createdAt); delete: owner
 // - marketNotes: get/list: owner (resource.data.ownerId == request.auth.uid); create: owner (request.resource.data.ownerId == request.auth.uid); update: owner (immutable: ownerId, createdAt); delete: owner
+// - savedScreeners: get/list: owner (resource.data.ownerId == request.auth.uid); create: owner (request.resource.data.ownerId == request.auth.uid); update: owner (immutable: ownerId, createdAt); delete: owner
 // - All other paths: deny all
 
 service cloud.firestore {
@@ -51,7 +53,7 @@ service cloud.firestore {
 
     function isValidWatchlistItem(data) {
       return data.keys().hasAll(['ownerId', 'symbol', 'market', 'nameZh', 'createdAt'])
-        && data.keys().hasOnly(['ownerId', 'symbol', 'market', 'nameZh', 'note', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'symbol', 'market', 'nameZh', 'group', 'note', 'createdAt'])
         && isValidOwnerId(data.ownerId)
         && isValidCanonicalSymbol(data.symbol)
         && data.market is string
@@ -59,6 +61,7 @@ service cloud.firestore {
         && data.nameZh is string
         && data.nameZh.size() >= 1
         && data.nameZh.size() <= 80
+        && (!('group' in data) || (data.group is string && data.group.size() <= 40))
         && (!('note' in data) || (data.note is string && data.note.size() <= 300))
         && isValidIsoTimestamp(data.createdAt);
     }
@@ -122,6 +125,21 @@ service cloud.firestore {
         && isValidIsoTimestamp(data.createdAt);
     }
 
+    function isValidSavedScreener(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'market', 'filtersJson', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'market', 'filtersJson', 'createdAt'])
+        && isValidOwnerId(data.ownerId)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.market is string
+        && data.market in ['ALL', 'TW', 'US']
+        && data.filtersJson is string
+        && data.filtersJson.size() >= 2
+        && data.filtersJson.size() <= 2000
+        && isValidIsoTimestamp(data.createdAt);
+    }
+
     match /watchlists/{itemId} {
       allow get, list: if isDocOwner();
       allow create: if isAuthenticated()
@@ -163,6 +181,17 @@ service cloud.firestore {
       allow update: if isDocOwner()
         && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
         && isValidMarketNote(request.resource.data);
+      allow delete: if isDocOwner();
+    }
+
+    match /savedScreeners/{screenerId} {
+      allow get, list: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidSavedScreener(request.resource.data);
+      allow update: if isDocOwner()
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidSavedScreener(request.resource.data);
       allow delete: if isDocOwner();
     }
 

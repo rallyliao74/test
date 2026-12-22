@@ -1,7 +1,7 @@
 import React from 'react';
-import { Sparkles, Waves } from 'lucide-react';
+import { Cloud, GitMerge, ShieldCheck, Sparkles, TrendingUp, Waves } from 'lucide-react';
 import type { TechnicalSummary } from '../types';
-import { formatRawNumber, getRatingBadgeClass } from '../lib/format';
+import { formatRawNumber, formatSigned, getRatingBadgeClass } from '../lib/format';
 
 interface TechnicalSummaryPanelProps {
   technical: TechnicalSummary;
@@ -29,15 +29,37 @@ export const TechnicalSummaryPanel: React.FC<TechnicalSummaryPanelProps> = ({
     pivots,
     bollinger,
     tdSequential,
+    ichimoku,
+    emaRibbon,
+    vegasTunnel,
+    supertrend,
   } = technical;
 
   const td = tdSequential?.summary;
   const boll = bollinger?.summary;
+  const ichi = ichimoku?.summary;
+  const ribbon = emaRibbon?.summary;
+  const vegas = vegasTunnel?.summary;
+  const st = supertrend?.summary;
 
   const actionColor = (action: 'buy' | 'sell' | 'neutral') => {
     if (action === 'buy') return redUp ? 'text-rose-400' : 'text-emerald-400';
     if (action === 'sell') return redUp ? 'text-emerald-400' : 'text-rose-400';
     return 'text-amber-300';
+  };
+
+  const actionBadge = (action: 'buy' | 'sell' | 'neutral') => {
+    if (action === 'buy') {
+      return redUp
+        ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+        : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300';
+    }
+    if (action === 'sell') {
+      return redUp
+        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+        : 'bg-rose-500/15 border-rose-500/40 text-rose-300';
+    }
+    return 'bg-amber-500/15 border-amber-500/35 text-amber-300';
   };
 
   const pctBClamped = boll ? Math.max(0, Math.min(100, boll.percentB * 100)) : 50;
@@ -50,7 +72,7 @@ export const TechnicalSummaryPanel: React.FC<TechnicalSummaryPanelProps> = ({
           <div>
             <h3 className="text-sm font-semibold text-slate-300">日線技術分析總評</h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              綜合移動平均線（MA5–MA200）、神奇九轉、布林通道與 7 大常用震盪指標即時演算
+              綜合移動平均線（MA5–MA200）、四大趨勢飄帶、神奇九轉、布林通道與震盪指標即時演算
             </p>
           </div>
           <span
@@ -99,12 +121,242 @@ export const TechnicalSummaryPanel: React.FC<TechnicalSummaryPanelProps> = ({
             </span>
           </div>
           <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-3 flex items-center justify-between">
-            <span className="text-slate-400">技術指標</span>
+            <span className="text-slate-400">趨勢飄帶與技術指標</span>
             <span className="font-semibold text-slate-200">
               {oscillatorsSummary.labelZh}（買 {oscillatorsSummary.buy} / 賣{' '}
               {oscillatorsSummary.sell}）
             </span>
           </div>
+        </div>
+      </div>
+
+      {/* Four Trend Ribbons & Clouds Diagnostic Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* 1. 一目均衡表雲帶 */}
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-bold text-white flex items-center gap-1.5">
+                <Cloud className="w-4 h-4 text-emerald-400" />
+                一目均衡表雲帶 (Ichimoku 9/26/52)
+              </h4>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                雲帶向右延伸 26 日，站上雲上為多頭支撐、入雲為盤整震盪
+              </p>
+            </div>
+            {ichi && (
+              <span
+                className={`px-2.5 py-1 rounded-lg border text-xs font-bold whitespace-nowrap ${actionBadge(
+                  ichi.action
+                )}`}
+              >
+                {ichi.actionZh}
+              </span>
+            )}
+          </div>
+          {ichi ? (
+            <div className="space-y-2 text-xs">
+              <div className="grid grid-cols-4 gap-2 font-mono tabular-nums">
+                <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2">
+                  <div className="text-[10px] font-sans text-sky-300">轉換線(9)</div>
+                  <div className="text-white font-semibold mt-0.5">{formatRawNumber(ichi.tenkan)}</div>
+                </div>
+                <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2">
+                  <div className="text-[10px] font-sans text-orange-300">基準線(26)</div>
+                  <div className="text-white font-semibold mt-0.5">{formatRawNumber(ichi.kijun)}</div>
+                </div>
+                <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2">
+                  <div className="text-[10px] font-sans text-emerald-300">先行帶 A</div>
+                  <div className="text-white font-semibold mt-0.5">{formatRawNumber(ichi.spanA)}</div>
+                </div>
+                <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2">
+                  <div className="text-[10px] font-sans text-rose-300">先行帶 B</div>
+                  <div className="text-white font-semibold mt-0.5">{formatRawNumber(ichi.spanB)}</div>
+                </div>
+              </div>
+              <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2.5 space-y-1">
+                <div className="text-slate-100 font-medium">{ichi.positionZh}</div>
+                <div className="text-[11px] text-slate-400 flex flex-wrap justify-between gap-1">
+                  <span>{ichi.tkCrossZh}</span>
+                  <span className={ichi.isBullCloud ? 'text-emerald-300' : 'text-rose-300'}>
+                    {ichi.futureCloudZh}
+                  </span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="text-xs text-slate-500 py-3">需至少 52 根 K 棒計算一目均衡表</div>
+          )}
+        </div>
+
+        {/* 2. EMA 彩虹飄帶 */}
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-bold text-white flex items-center gap-1.5">
+                <TrendingUp className="w-4 h-4 text-orange-400" />
+                EMA 彩虹均線飄帶 (EMA 8 → 120)
+              </h4>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                10 條漸層細線構成，趨勢強時扇形發散、盤整變盤時糾結如麻花
+              </p>
+            </div>
+            {ribbon && (
+              <span
+                className={`px-2.5 py-1 rounded-lg border text-xs font-bold whitespace-nowrap ${actionBadge(
+                  ribbon.action
+                )}`}
+              >
+                {ribbon.actionZh}
+              </span>
+            )}
+          </div>
+          {ribbon ? (
+            <div className="space-y-2 text-xs">
+              <div className="grid grid-cols-3 gap-2 font-mono tabular-nums">
+                <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2">
+                  <div className="text-[10px] font-sans text-yellow-300">
+                    最快線 EMA{ribbon.fastPeriod}
+                  </div>
+                  <div className="text-white font-semibold mt-0.5">
+                    {formatRawNumber(ribbon.fastValue)}
+                  </div>
+                </div>
+                <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2">
+                  <div className="text-[10px] font-sans text-indigo-300">
+                    最慢線 EMA{ribbon.slowPeriod}
+                  </div>
+                  <div className="text-white font-semibold mt-0.5">
+                    {formatRawNumber(ribbon.slowValue)}
+                  </div>
+                </div>
+                <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2">
+                  <div className="text-[10px] font-sans text-slate-400">飄帶發散度</div>
+                  <div className="text-amber-300 font-semibold mt-0.5">
+                    {formatSigned(ribbon.spreadPct)}%
+                  </div>
+                </div>
+              </div>
+              <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2.5 flex items-center justify-between">
+                <span className="text-slate-100 font-medium">{ribbon.stateZh}</span>
+                <span className="text-[11px] font-mono text-slate-400">
+                  多頭序 {ribbon.bullPairs}/{ribbon.totalPairs}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="text-xs text-slate-500 py-3">K 線資料不足計算 EMA 飄帶</div>
+          )}
+        </div>
+
+        {/* 3. Vegas 維加斯隧道 */}
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-bold text-white flex items-center gap-1.5">
+                <GitMerge className="w-4 h-4 text-cyan-400" />
+                Vegas 維加斯隧道 (EMA 144 / 169)
+              </h4>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                雙線波段支撐軌道＋EMA12 過濾線，切至 3 年日線可加看 EMA 576/676
+              </p>
+            </div>
+            {vegas && (
+              <span
+                className={`px-2.5 py-1 rounded-lg border text-xs font-bold whitespace-nowrap ${actionBadge(
+                  vegas.action
+                )}`}
+              >
+                {vegas.actionZh}
+              </span>
+            )}
+          </div>
+          {vegas ? (
+            <div className="space-y-2 text-xs">
+              <div className="grid grid-cols-3 gap-2 font-mono tabular-nums">
+                <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2">
+                  <div className="text-[10px] font-sans text-yellow-200">過濾線 EMA12</div>
+                  <div className="text-white font-semibold mt-0.5">{formatRawNumber(vegas.ema12)}</div>
+                </div>
+                <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2">
+                  <div className="text-[10px] font-sans text-cyan-300">隧道 EMA144</div>
+                  <div className="text-white font-semibold mt-0.5">{formatRawNumber(vegas.ema144)}</div>
+                </div>
+                <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2">
+                  <div className="text-[10px] font-sans text-cyan-300">隧道 EMA169</div>
+                  <div className="text-white font-semibold mt-0.5">{formatRawNumber(vegas.ema169)}</div>
+                </div>
+              </div>
+              <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2.5 space-y-1">
+                <div className="text-slate-100 font-medium">{vegas.positionZh}</div>
+                {vegas.ema576 !== null && (
+                  <div className="text-[11px] font-mono text-purple-300">
+                    長週期大隧道：EMA576 {formatRawNumber(vegas.ema576)} / EMA676{' '}
+                    {formatRawNumber(vegas.ema676)}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="text-xs text-slate-500 py-3">
+              需至少 169 根 K 棒（請在圖表切換至「1年」或「3年日線」檢視 Vegas 隧道）
+            </div>
+          )}
+        </div>
+
+        {/* 4. 超級趨勢 Supertrend */}
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-bold text-white flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-teal-400" />
+                超級趨勢 (Supertrend 10, 3)
+              </h4>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                單邊跟隨的動態移動停利／停損線，跌破即翻轉至另一側變色
+              </p>
+            </div>
+            {st && (
+              <span
+                className={`px-2.5 py-1 rounded-lg border text-xs font-bold whitespace-nowrap ${actionBadge(
+                  st.action
+                )}`}
+              >
+                {st.actionZh}
+              </span>
+            )}
+          </div>
+          {st ? (
+            <div className="space-y-2 text-xs">
+              <div className="grid grid-cols-3 gap-2 font-mono tabular-nums">
+                <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2">
+                  <div className="text-[10px] font-sans text-slate-400">當前方向</div>
+                  <div
+                    className={`font-sans font-bold mt-0.5 ${
+                      st.direction === 1 ? 'text-emerald-300' : 'text-rose-300'
+                    }`}
+                  >
+                    {st.direction === 1 ? '多頭 (綠帶)' : '空頭 (紅帶)'}
+                  </div>
+                </div>
+                <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2">
+                  <div className="text-[10px] font-sans text-teal-300">移動停利／反壓價</div>
+                  <div className="text-white font-semibold mt-0.5">{formatRawNumber(st.value)}</div>
+                </div>
+                <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2">
+                  <div className="text-[10px] font-sans text-slate-400">與現價距離</div>
+                  <div className="text-amber-300 font-semibold mt-0.5">
+                    {formatSigned(st.distancePct)}%
+                  </div>
+                </div>
+              </div>
+              <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2.5 text-slate-100 font-medium">
+                {st.statusZh}
+              </div>
+            </div>
+          ) : (
+            <div className="text-xs text-slate-500 py-3">K 線資料不足計算超級趨勢</div>
+          )}
         </div>
       </div>
 
@@ -139,7 +391,6 @@ export const TechnicalSummaryPanel: React.FC<TechnicalSummaryPanelProps> = ({
 
           {td ? (
             <>
-              {/* 1..9 Step Indicator */}
               <div className="grid grid-cols-9 gap-1.5">
                 {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => {
                   const filled = td.currentType !== 'none' && n <= td.currentCount;
@@ -240,7 +491,6 @@ export const TechnicalSummaryPanel: React.FC<TechnicalSummaryPanelProps> = ({
                 </div>
               </div>
 
-              {/* %B Visual Position Track */}
               <div className="space-y-1">
                 <div className="flex justify-between text-[11px] text-slate-400">
                   <span>下軌 0%</span>
@@ -273,7 +523,7 @@ export const TechnicalSummaryPanel: React.FC<TechnicalSummaryPanelProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
-            <h4 className="text-sm font-semibold text-slate-100">移動平均線 (Moving Averages)</h4>
+            <h4 className="text-sm font-semibold text-slate-100">移動平均線 (MA5 – MA200)</h4>
             <span className="text-xs text-slate-400">{movingAveragesSummary.labelZh}</span>
           </div>
           <div className="overflow-x-auto">
@@ -312,7 +562,7 @@ export const TechnicalSummaryPanel: React.FC<TechnicalSummaryPanelProps> = ({
 
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
-            <h4 className="text-sm font-semibold text-slate-100">技術指標 (Technical Indicators)</h4>
+            <h4 className="text-sm font-semibold text-slate-100">趨勢飄帶與技術指標總表</h4>
             <span className="text-xs text-slate-400">{oscillatorsSummary.labelZh}</span>
           </div>
           <div className="overflow-x-auto">

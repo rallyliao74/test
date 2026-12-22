@@ -126,6 +126,76 @@ export interface TdSequentialSummary {
   } | null;
 }
 
+export interface IchimokuData {
+  tenkan: { time: string; value: number }[];
+  kijun: { time: string; value: number }[];
+  cloud: { time: string; spanA: number; spanB: number }[];
+  summary: {
+    tenkan: number | null;
+    kijun: number | null;
+    spanA: number | null;
+    spanB: number | null;
+    futureCloudZh: string;
+    isBullCloud: boolean;
+    positionZh: string;
+    tkCrossZh: string;
+    action: 'buy' | 'sell' | 'neutral';
+    actionZh: string;
+  } | null;
+}
+
+export interface EmaRibbonData {
+  lines: {
+    period: number;
+    color: string;
+    points: { time: string; value: number }[];
+  }[];
+  summary: {
+    fastPeriod: number;
+    slowPeriod: number;
+    fastValue: number;
+    slowValue: number;
+    spreadPct: number;
+    bullPairs: number;
+    totalPairs: number;
+    stateZh: string;
+    action: 'buy' | 'sell' | 'neutral';
+    actionZh: string;
+  } | null;
+}
+
+export interface VegasTunnelData {
+  ema12: { time: string; value: number }[];
+  tunnel1: { time: string; ema144: number; ema169: number }[];
+  tunnel2: { time: string; ema576: number; ema676: number }[];
+  summary: {
+    ema12: number | null;
+    ema144: number;
+    ema169: number;
+    ema576: number | null;
+    ema676: number | null;
+    isBullTunnel: boolean;
+    positionZh: string;
+    action: 'buy' | 'sell' | 'neutral';
+    actionZh: string;
+  } | null;
+}
+
+export interface SupertrendData {
+  series: { time: string; value: number; close: number; direction: 1 | -1 }[];
+  summary: {
+    period: number;
+    multiplier: number;
+    direction: 1 | -1;
+    value: number;
+    distancePct: number;
+    flipped: boolean;
+    statusZh: string;
+    action: 'buy' | 'sell' | 'neutral';
+    actionZh: string;
+  } | null;
+}
+
 export interface TechnicalSummary {
   overall: TechnicalRating & { buy: number; neutral: number; sell: number };
   movingAveragesSummary: { code: string; labelZh: string; buy: number; sell: number };
@@ -151,6 +221,10 @@ export interface TechnicalSummary {
     series: TdSequentialPoint[];
     summary: TdSequentialSummary | null;
   };
+  ichimoku?: IchimokuData;
+  emaRibbon?: EmaRibbonData;
+  vegasTunnel?: VegasTunnelData;
+  supertrend?: SupertrendData;
 }
 
 export interface InstrumentDetail extends InstrumentOverview {

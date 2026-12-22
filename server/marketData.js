@@ -123,15 +123,16 @@ function generateReferenceCandles(refPrice, seedStr, count = 120) {
 }
 
 const RANGE_MAP = {
-  '1m': { range: '1mo', interval: '1d' },
-  '3m': { range: '3mo', interval: '1d' },
-  '6m': { range: '6mo', interval: '1d' },
-  '1y': { range: '1y', interval: '1d' },
-  '2y': { range: '2y', interval: '1wk' },
+  '1m': { range: '1mo', interval: '1d', refCount: 30 },
+  '3m': { range: '3mo', interval: '1d', refCount: 70 },
+  '6m': { range: '6mo', interval: '1d', refCount: 135 },
+  '1y': { range: '1y', interval: '1d', refCount: 260 },
+  '3y': { range: '3y', interval: '1d', refCount: 740 },
+  '2y': { range: '2y', interval: '1wk', refCount: 105 },
 };
 
-async function fetchYahooChart(yahooSymbol, rangeKey = '6m') {
-  const cfg = RANGE_MAP[rangeKey] || RANGE_MAP['6m'];
+async function fetchYahooChart(yahooSymbol, rangeKey = '1y') {
+  const cfg = RANGE_MAP[rangeKey] || RANGE_MAP['1y'];
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
     yahooSymbol
   )}?range=${cfg.range}&interval=${cfg.interval}&includePrePost=false`;
@@ -174,7 +175,7 @@ async function fetchYahooChart(yahooSymbol, rangeKey = '6m') {
   const prevCandle = candles[candles.length - 2];
 
   const price = Number(
-    (meta.regularMarketPrice ?? lastCandle?.close ?? 0).toFixed(meta.currency === 'TWD' && meta.regularMarketPrice < 50 ? 2 : 2)
+    (meta.regularMarketPrice ?? lastCandle?.close ?? 0).toFixed(2)
   );
   const prevClose = Number(
     (
@@ -209,8 +210,9 @@ async function fetchYahooChart(yahooSymbol, rangeKey = '6m') {
   };
 }
 
-export async function getInstrumentDetail(canonicalSymbol, rangeKey = '6m') {
+export async function getInstrumentDetail(canonicalSymbol, rangeKey = '1y') {
   const info = resolveInstrumentMeta(canonicalSymbol);
+  const cfg = RANGE_MAP[rangeKey] || RANGE_MAP['1y'];
   const cacheKey = `detail:${info.symbol}:${rangeKey}`;
   const cached = getCached(cacheKey);
   if (cached) return cached;
@@ -235,7 +237,7 @@ export async function getInstrumentDetail(canonicalSymbol, rangeKey = '6m') {
     const rawCode = info.symbol.replace(/^TW:/, '');
     const twseRow = twseMap.get(rawCode);
     const basePrice = twseRow?.price || info.refPrice || 100;
-    const candles = generateReferenceCandles(basePrice, info.symbol, 130);
+    const candles = generateReferenceCandles(basePrice, info.symbol, cfg.refCount);
     if (twseRow && candles.length > 0) {
       const last = candles[candles.length - 1];
       last.open = twseRow.open;

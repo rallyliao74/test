@@ -68,7 +68,7 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
   alerts,
 }) => {
   const [detail, setDetail] = useState<InstrumentDetail | null>(null);
-  const [rangeKey, setRangeKey] = useState('6m');
+  const [rangeKey, setRangeKey] = useState('1y');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'overview' | 'technical' | 'history' | 'notes'>(
@@ -339,8 +339,7 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
                 <div className="space-y-4">
                   <CandleChart
                     candles={detail.candles}
-                    bollingerSeries={detail.technical.bollinger?.series}
-                    tdSequentialSeries={detail.technical.tdSequential?.series}
+                    technical={detail.technical}
                     redUp={redUp}
                     tvSymbol={detail.tvSymbol}
                     rangeKey={rangeKey}

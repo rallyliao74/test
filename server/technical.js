@@ -38,6 +38,17 @@ function calcEMASeries(values, period) {
   return out;
 }
 
+function calcAlignedEMASeries(candles, period) {
+  const closes = candles.map((c) => c.close);
+  if (closes.length < period) return [];
+  const values = calcEMASeries(closes, period);
+  const offset = period - 1;
+  return values.map((v, idx) => ({
+    time: candles[idx + offset].time,
+    value: round(v),
+  }));
+}
+
 function calcRSI(closes, period = 14) {
   if (closes.length <= period) return null;
   let gains = 0;
@@ -133,8 +144,21 @@ function calcATR(candles, period = 14) {
   return recent.reduce((acc, v) => acc + v, 0) / recent.length;
 }
 
+function generateFutureWeekdays(lastDateStr, count) {
+  const dates = [];
+  const d = new Date(`${lastDateStr}T00:00:00Z`);
+  while (dates.length < count) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    const dow = d.getUTCDay();
+    if (dow !== 0 && dow !== 6) {
+      dates.push(d.toISOString().slice(0, 10));
+    }
+  }
+  return dates;
+}
+
 /**
- * 布林通道 (Bollinger Bands, default period=20, multiplier=2)
+ * 1. 布林通道 (Bollinger Bands, period=20, multiplier=2)
  */
 export function computeBollingerBands(candles, period = 20, mult = 2) {
   if (!Array.isArray(candles) || candles.length < period) {
@@ -241,10 +265,7 @@ export function computeBollingerBands(candles, period = 20, mult = 2) {
 }
 
 /**
- * 神奇九轉 (TD Sequential 9-Count Setup)
- * - 上漲序列（高1~高9）：close[i] > close[i - 4]
- * - 下跌序列（低1~低9）：close[i] < close[i - 4]
- * 計數滿 9 後完成一次九轉結構，下一根重新從 1 計算
+ * 2. 神奇九轉 (TD Sequential 9-Count Setup)
  */
 export function computeTdSequential(candles) {
   if (!Array.isArray(candles) || candles.length < 5) {
@@ -283,9 +304,10 @@ export function computeTdSequential(candles) {
   }
 
   const latestCandle = candles[candles.length - 1];
-  const latestPoint = series.length && series[series.length - 1].time === latestCandle.time
-    ? series[series.length - 1]
-    : null;
+  const latestPoint =
+    series.length && series[series.length - 1].time === latestCandle.time
+      ? series[series.length - 1]
+      : null;
 
   let currentType = 'none';
   let currentCount = 0;
@@ -342,6 +364,366 @@ export function computeTdSequential(candles) {
       action,
       actionZh,
       lastNine,
+    },
+  };
+}
+
+/**
+ * 3. 一目均衡表 / 雲帶 (Ichimoku Cloud: 9, 26, 52, displacement 26)
+ */
+export function computeIchimoku(candles, tenkanP = 9, kijunP = 26, spanBP = 52, shift = 26) {
+  if (!Array.isArray(candles) || candles.length < spanBP) {
+    return { tenkan: [], kijun: [], cloud: [], summary: null };
+  }
+
+  const donchianMid = (endIdx, period) => {
+    let hi = -Infinity;
+    let lo = Infinity;
+    for (let j = endIdx - period + 1; j <= endIdx; j++) {
+      if (candles[j].high > hi) hi = candles[j].high;
+      if (candles[j].low < lo) lo = candles[j].low;
+    }
+    return (hi + lo) / 2;
+  };
+
+  const futureDates = generateFutureWeekdays(candles[candles.length - 1].time, shift);
+  const allTimes = [...candles.map((c) => c.time), ...futureDates];
+
+  const tenkan = [];
+  const kijun = [];
+  const cloud = [];
+
+  for (let i = 0; i < candles.length; i++) {
+    const tVal = i >= tenkanP - 1 ? donchianMid(i, tenkanP) : null;
+    const kVal = i >= kijunP - 1 ? donchianMid(i, kijunP) : null;
+    if (tVal !== null) tenkan.push({ time: candles[i].time, value: round(tVal) });
+    if (kVal !== null) kijun.push({ time: candles[i].time, value: round(kVal) });
+
+    if (tVal !== null && kVal !== null && i >= spanBP - 1) {
+      const spanA = (tVal + kVal) / 2;
+      const spanB = donchianMid(i, spanBP);
+      const targetTime = allTimes[i + shift];
+      if (targetTime) {
+        cloud.push({
+          time: targetTime,
+          spanA: round(spanA),
+          spanB: round(spanB),
+        });
+      }
+    }
+  }
+
+  const latestCandle = candles[candles.length - 1];
+  const latestTenkan = tenkan[tenkan.length - 1]?.value ?? null;
+  const latestKijun = kijun[kijun.length - 1]?.value ?? null;
+  // Current cloud at the latest candle's time (shifted 26 bars ago)
+  const currentCloud = cloud.find((c) => c.time === latestCandle.time) || cloud[cloud.length - 1];
+  const futureCloud = cloud[cloud.length - 1];
+
+  const close = latestCandle.close;
+  const cloudTop = currentCloud ? Math.max(currentCloud.spanA, currentCloud.spanB) : close;
+  const cloudBottom = currentCloud ? Math.min(currentCloud.spanA, currentCloud.spanB) : close;
+  const isBullCloud = futureCloud ? futureCloud.spanA >= futureCloud.spanB : true;
+
+  let positionZh = '位於雲帶內部（盤整震盪區）';
+  let action = 'neutral';
+  let actionZh = '雲中震盪';
+
+  if (close > cloudTop) {
+    positionZh = '站上雲帶上方（多頭強勢支撐）';
+    action = 'buy';
+    actionZh = latestTenkan !== null && latestKijun !== null && latestTenkan >= latestKijun ? '雲上多頭' : '雲上偏多';
+  } else if (close < cloudBottom) {
+    positionZh = '跌破雲帶下方（空頭壓力壓制）';
+    action = 'sell';
+    actionZh = latestTenkan !== null && latestKijun !== null && latestTenkan <= latestKijun ? '雲下空頭' : '雲下偏空';
+  }
+
+  const tkCrossZh =
+    latestTenkan !== null && latestKijun !== null
+      ? latestTenkan >= latestKijun
+        ? '轉換線在基準線之上（多頭排列）'
+        : '轉換線在基準線之下（空頭排列）'
+      : '—';
+
+  return {
+    tenkan,
+    kijun,
+    cloud,
+    summary: {
+      tenkan: latestTenkan,
+      kijun: latestKijun,
+      spanA: currentCloud?.spanA ?? null,
+      spanB: currentCloud?.spanB ?? null,
+      futureCloudZh: isBullCloud ? '未來雲帶：多頭綠雲' : '未來雲帶：空頭紅雲',
+      isBullCloud,
+      positionZh,
+      tkCrossZh,
+      action,
+      actionZh,
+    },
+  };
+}
+
+/**
+ * 4. EMA 彩虹均線飄帶 (EMA Ribbon: 8, 13, 21, 28, 35, 45, 55, 70, 89, 120)
+ */
+export function computeEmaRibbon(candles) {
+  const specs = [
+    { period: 8, color: '#fde047' },
+    { period: 13, color: '#facc15' },
+    { period: 21, color: '#fbbf24' },
+    { period: 28, color: '#fb923c' },
+    { period: 35, color: '#f97316' },
+    { period: 45, color: '#f87171' },
+    { period: 55, color: '#ef4444' },
+    { period: 70, color: '#ec4899' },
+    { period: 89, color: '#c084fc' },
+    { period: 120, color: '#818cf8' },
+  ];
+
+  const lines = [];
+  const latestValues = [];
+
+  for (const s of specs) {
+    const pts = calcAlignedEMASeries(candles, s.period);
+    if (pts.length > 0) {
+      lines.push({ period: s.period, color: s.color, points: pts });
+      latestValues.push({ period: s.period, value: pts[pts.length - 1].value });
+    }
+  }
+
+  if (latestValues.length < 4) {
+    return { lines, summary: null };
+  }
+
+  let bullPairs = 0;
+  let totalPairs = 0;
+  for (let i = 0; i < latestValues.length - 1; i++) {
+    totalPairs++;
+    if (latestValues[i].value > latestValues[i + 1].value) bullPairs++;
+  }
+
+  const fast = latestValues[0].value;
+  const slow = latestValues[latestValues.length - 1].value;
+  const spreadPct = slow > 0 ? round(((fast - slow) / slow) * 100, 2) : 0;
+  const bullRatio = bullPairs / totalPairs;
+
+  let stateZh = '飄帶糾結盤整（醞釀變盤方向）';
+  let action = 'neutral';
+  let actionZh = '糾結盤整';
+
+  if (bullRatio >= 0.85 && spreadPct >= 2) {
+    stateZh = '多頭彩虹發散展開（強勢順勢趨勢）';
+    action = 'buy';
+    actionZh = '多頭發散';
+  } else if (bullRatio >= 0.65) {
+    stateZh = '短均線轉強上揚（多頭排列形成中）';
+    action = 'buy';
+    actionZh = '偏多排列';
+  } else if (bullRatio <= 0.15 && spreadPct <= -2) {
+    stateZh = '空頭彩虹向下發散（明顯空方趨勢）';
+    action = 'sell';
+    actionZh = '空頭發散';
+  } else if (bullRatio <= 0.35) {
+    stateZh = '短均線轉弱下彎（空頭排列形成中）';
+    action = 'sell';
+    actionZh = '偏空排列';
+  }
+
+  return {
+    lines,
+    summary: {
+      fastPeriod: latestValues[0].period,
+      slowPeriod: latestValues[latestValues.length - 1].period,
+      fastValue: fast,
+      slowValue: slow,
+      spreadPct,
+      bullPairs,
+      totalPairs,
+      stateZh,
+      action,
+      actionZh,
+    },
+  };
+}
+
+/**
+ * 5. Vegas 維加斯隧道 (EMA 12 過濾線 + EMA 144/169 主隧道 + EMA 576/676 長週期隧道)
+ */
+export function computeVegasTunnel(candles) {
+  const ema12 = calcAlignedEMASeries(candles, 12);
+  const ema144 = calcAlignedEMASeries(candles, 144);
+  const ema169 = calcAlignedEMASeries(candles, 169);
+  const ema576 = calcAlignedEMASeries(candles, 576);
+  const ema676 = calcAlignedEMASeries(candles, 676);
+
+  const map144 = new Map(ema144.map((p) => [p.time, p.value]));
+  const tunnel1 = ema169
+    .filter((p) => map144.has(p.time))
+    .map((p) => ({
+      time: p.time,
+      ema144: map144.get(p.time),
+      ema169: p.value,
+    }));
+
+  const map576 = new Map(ema576.map((p) => [p.time, p.value]));
+  const tunnel2 = ema676
+    .filter((p) => map576.has(p.time))
+    .map((p) => ({
+      time: p.time,
+      ema576: map576.get(p.time),
+      ema676: p.value,
+    }));
+
+  if (tunnel1.length === 0) {
+    return { ema12, tunnel1, tunnel2, summary: null };
+  }
+
+  const latestClose = candles[candles.length - 1].close;
+  const latest12 = ema12[ema12.length - 1]?.value ?? null;
+  const lastT1 = tunnel1[tunnel1.length - 1];
+  const lastT2 = tunnel2.length ? tunnel2[tunnel2.length - 1] : null;
+  const upper = Math.max(lastT1.ema144, lastT1.ema169);
+  const lower = Math.min(lastT1.ema144, lastT1.ema169);
+  const isBullTunnel = lastT1.ema144 >= lastT1.ema169;
+
+  let positionZh = '進入 Vegas 隧道區間（多空支撐壓力拉鋸）';
+  let action = 'neutral';
+  let actionZh = '回踩隧道';
+
+  if (latestClose > upper) {
+    const distPct = ((latestClose - upper) / upper) * 100;
+    positionZh =
+      distPct <= 3
+        ? '站上 Vegas 隧道上緣（黃金回踩支撐觀察）'
+        : '穩居 Vegas 隧道上方（中長線多頭軌道）';
+    action = 'buy';
+    actionZh = isBullTunnel ? '隧道上方多頭' : '站上隧道轉強';
+  } else if (latestClose < lower) {
+    positionZh = '跌破 Vegas 隧道下緣（中長線轉弱反壓）';
+    action = 'sell';
+    actionZh = !isBullTunnel ? '隧道下方空頭' : '跌破隧道轉弱';
+  }
+
+  return {
+    ema12,
+    tunnel1,
+    tunnel2,
+    summary: {
+      ema12: latest12,
+      ema144: lastT1.ema144,
+      ema169: lastT1.ema169,
+      ema576: lastT2?.ema576 ?? null,
+      ema676: lastT2?.ema676 ?? null,
+      isBullTunnel,
+      positionZh,
+      action,
+      actionZh,
+    },
+  };
+}
+
+/**
+ * 6. 超級趨勢 (Supertrend: ATR 10, Multiplier 3)
+ */
+export function computeSupertrend(candles, period = 10, mult = 3) {
+  if (!Array.isArray(candles) || candles.length <= period + 2) {
+    return { series: [], summary: null };
+  }
+
+  const trs = [candles[0].high - candles[0].low];
+  for (let i = 1; i < candles.length; i++) {
+    const cur = candles[i];
+    const prevClose = candles[i - 1].close;
+    trs.push(
+      Math.max(
+        cur.high - cur.low,
+        Math.abs(cur.high - prevClose),
+        Math.abs(cur.low - prevClose)
+      )
+    );
+  }
+
+  // Wilder's RMA for ATR
+  const atrs = new Array(candles.length).fill(null);
+  let sum = 0;
+  for (let i = 0; i < period; i++) sum += trs[i];
+  let atr = sum / period;
+  atrs[period - 1] = atr;
+  for (let i = period; i < candles.length; i++) {
+    atr = (atr * (period - 1) + trs[i]) / period;
+    atrs[i] = atr;
+  }
+
+  const finalUpper = new Array(candles.length).fill(null);
+  const finalLower = new Array(candles.length).fill(null);
+  const direction = new Array(candles.length).fill(1);
+  const series = [];
+
+  for (let i = period - 1; i < candles.length; i++) {
+    const hl2 = (candles[i].high + candles[i].low) / 2;
+    const basicUpper = hl2 + mult * atrs[i];
+    const basicLower = hl2 - mult * atrs[i];
+
+    if (i === period - 1) {
+      finalUpper[i] = basicUpper;
+      finalLower[i] = basicLower;
+      direction[i] = candles[i].close >= hl2 ? 1 : -1;
+    } else {
+      const prevClose = candles[i - 1].close;
+      finalUpper[i] =
+        basicUpper < finalUpper[i - 1] || prevClose > finalUpper[i - 1]
+          ? basicUpper
+          : finalUpper[i - 1];
+      finalLower[i] =
+        basicLower > finalLower[i - 1] || prevClose < finalLower[i - 1]
+          ? basicLower
+          : finalLower[i - 1];
+
+      const prevDir = direction[i - 1];
+      if (prevDir === -1 && candles[i].close > finalUpper[i]) {
+        direction[i] = 1;
+      } else if (prevDir === 1 && candles[i].close < finalLower[i]) {
+        direction[i] = -1;
+      } else {
+        direction[i] = prevDir;
+      }
+    }
+
+    const stVal = direction[i] === 1 ? finalLower[i] : finalUpper[i];
+    series.push({
+      time: candles[i].time,
+      value: round(stVal),
+      close: candles[i].close,
+      direction: direction[i],
+    });
+  }
+
+  const latest = series[series.length - 1];
+  const prev = series[series.length - 2];
+  const flipped = prev ? latest.direction !== prev.direction : false;
+  const distPct = latest.value > 0 ? round(((latest.close - latest.value) / latest.value) * 100, 2) : 0;
+  const isBull = latest.direction === 1;
+
+  return {
+    series,
+    summary: {
+      period,
+      multiplier: mult,
+      direction: latest.direction,
+      value: latest.value,
+      distancePct: distPct,
+      flipped,
+      statusZh: isBull
+        ? flipped
+          ? `剛翻多！移動停利支撐線：${latest.value}`
+          : `多頭趨勢保護中（移動停利線 ${latest.value}，安全距離 +${Math.abs(distPct)}%）`
+        : flipped
+          ? `剛翻空跌破！上方反壓線：${latest.value}`
+          : `空頭趨勢壓制中（上方翻多壓力線 ${latest.value}，距離 ${distPct}%）`,
+      action: isBull ? 'buy' : 'sell',
+      actionZh: isBull ? (flipped ? '剛翻多買進' : '多頭保護') : flipped ? '剛翻空賣出' : '空頭壓制',
     },
   };
 }
@@ -407,14 +789,18 @@ export function computeTechnicalSummary(candles) {
       pivots: null,
       bollinger: { series: [], summary: null },
       tdSequential: { series: [], summary: null },
+      ichimoku: { tenkan: [], kijun: [], cloud: [], summary: null },
+      emaRibbon: { lines: [], summary: null },
+      vegasTunnel: { ema12: [], tunnel1: [], tunnel2: [], summary: null },
+      supertrend: { series: [], summary: null },
     };
   }
 
   const closes = candles.map((c) => c.close);
   const latestClose = closes[closes.length - 1];
 
-  // 1. Moving Averages (SMA + EMA: 5, 10, 20, 50, 100, 200)
-  const maPeriods = [5, 10, 20, 50, 100, 200];
+  // 1. Moving Averages (SMA + EMA: 5, 10, 20, 30, 60, 120, 200)
+  const maPeriods = [5, 10, 20, 30, 60, 120, 200];
   const movingAverages = [];
   let maBuy = 0;
   let maSell = 0;
@@ -445,11 +831,15 @@ export function computeTechnicalSummary(candles) {
     });
   }
 
-  // 2. Bollinger Bands & TD Sequential
+  // 2. Cloud / Ribbon / Trend Systems
   const bollinger = computeBollingerBands(candles, 20, 2);
   const tdSequential = computeTdSequential(candles);
+  const ichimoku = computeIchimoku(candles);
+  const emaRibbon = computeEmaRibbon(candles);
+  const vegasTunnel = computeVegasTunnel(candles);
+  const supertrend = computeSupertrend(candles, 10, 3);
 
-  // 3. Oscillators / Technical Indicators
+  // 3. Oscillators & Trend Signal Table
   const oscillators = [];
   let oscBuy = 0;
   let oscSell = 0;
@@ -484,6 +874,42 @@ export function computeTechnicalSummary(candles) {
       bollinger.summary.percentB * 100,
       bollinger.summary.action,
       bollinger.summary.actionZh
+    );
+  }
+
+  if (supertrend.summary) {
+    pushOsc(
+      '超級趨勢 (Supertrend 10, 3)',
+      supertrend.summary.value,
+      supertrend.summary.action,
+      supertrend.summary.actionZh
+    );
+  }
+
+  if (ichimoku.summary && ichimoku.summary.spanA !== null) {
+    pushOsc(
+      '一目均衡表雲帶 (Ichimoku)',
+      ichimoku.summary.spanA,
+      ichimoku.summary.action,
+      ichimoku.summary.actionZh
+    );
+  }
+
+  if (emaRibbon.summary) {
+    pushOsc(
+      'EMA 彩虹均線飄帶 (發散度 %)',
+      emaRibbon.summary.spreadPct,
+      emaRibbon.summary.action,
+      emaRibbon.summary.actionZh
+    );
+  }
+
+  if (vegasTunnel.summary) {
+    pushOsc(
+      'Vegas 隧道 (EMA 144/169)',
+      vegasTunnel.summary.ema144,
+      vegasTunnel.summary.action,
+      vegasTunnel.summary.actionZh
     );
   }
 
@@ -584,5 +1010,9 @@ export function computeTechnicalSummary(candles) {
     pivots: computePivots(prevCandle),
     bollinger,
     tdSequential,
+    ichimoku,
+    emaRibbon,
+    vegasTunnel,
+    supertrend,
   };
 }

@@ -3,17 +3,16 @@ import {
   createChart,
   ColorType,
   CrosshairMode,
-  LineStyle,
   type IChartApi,
   type SeriesMarker,
   type Time,
 } from 'lightweight-charts';
-import type { BollingerPoint, CandlePoint, TdSequentialPoint } from '../types';
+import { BandCloudSeries } from '../lib/bandCloudSeries';
+import type { CandlePoint, TechnicalSummary } from '../types';
 
 interface CandleChartProps {
   candles: CandlePoint[];
-  bollingerSeries?: BollingerPoint[];
-  tdSequentialSeries?: TdSequentialPoint[];
+  technical: TechnicalSummary;
   redUp: boolean;
   tvSymbol?: string;
   rangeKey: string;
@@ -26,8 +25,17 @@ const RANGES = [
   { key: '3m', label: '3月' },
   { key: '6m', label: '6月' },
   { key: '1y', label: '1年' },
+  { key: '3y', label: '3年日線' },
   { key: '2y', label: '2年週線' },
 ];
+
+const MA_CONFIGS = [
+  { period: 10, label: 'MA10', color: '#fde047' },
+  { period: 20, label: 'MA20', color: '#f59e0b' },
+  { period: 30, label: 'MA30', color: '#f472b6' },
+  { period: 60, label: 'MA60', color: '#38bdf8' },
+  { period: 120, label: 'MA120', color: '#34d399' },
+] as const;
 
 function computeSmaPoints(candles: CandlePoint[], period: number) {
   const result: { time: string; value: number }[] = [];
@@ -48,8 +56,7 @@ function computeSmaPoints(candles: CandlePoint[], period: number) {
 
 export const CandleChart: React.FC<CandleChartProps> = ({
   candles,
-  bollingerSeries = [],
-  tdSequentialSeries = [],
+  technical,
   redUp,
   tvSymbol,
   rangeKey,
@@ -58,11 +65,28 @@ export const CandleChart: React.FC<CandleChartProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
+
+  // User-selectable overlays
+  const [showIchimoku, setShowIchimoku] = useState(false);
+  const [showEmaRibbon, setShowEmaRibbon] = useState(false);
+  const [showVegas, setShowVegas] = useState(false);
+  const [showSupertrend, setShowSupertrend] = useState(false);
   const [showBollinger, setShowBollinger] = useState(true);
   const [showTd9, setShowTd9] = useState(true);
   const [tdOnlyHighCount, setTdOnlyHighCount] = useState(false);
-  const [showMA60, setShowMA60] = useState(false);
+  const [selectedMAs, setSelectedMAs] = useState<Record<number, boolean>>({
+    10: false,
+    20: false,
+    30: false,
+    60: true,
+    120: false,
+  });
+
   const [mode, setMode] = useState<'native' | 'tv'>('native');
+
+  const toggleMA = (period: number) => {
+    setSelectedMAs((prev) => ({ ...prev, [period]: !prev[period] }));
+  };
 
   useEffect(() => {
     if (mode !== 'native' || !containerRef.current || candles.length === 0) return;
@@ -80,12 +104,186 @@ export const CandleChart: React.FC<CandleChartProps> = ({
       },
       crosshair: { mode: CrosshairMode.Normal },
       rightPriceScale: { borderColor: '#334155' },
-      timeScale: { borderColor: '#334155', timeVisible: false },
+      timeScale: { borderColor: '#334155', timeVisible: false, rightOffset: showIchimoku ? 8 : 3 },
       width: el.clientWidth,
-      height: 390,
+      height: 430,
     });
     chartRef.current = chart;
 
+    // 1. Background translucent clouds / tunnels FIRST (drawn behind candlesticks)
+
+    // (A) 一目均衡表 雲帶 (Ichimoku Kumo - extends 26 trading days right into the future)
+    const ichimoku = technical.ichimoku;
+    if (showIchimoku && ichimoku && ichimoku.cloud.length > 0) {
+      const kumoSeries = chart.addCustomSeries(new BandCloudSeries(), {
+        positiveFill: 'rgba(16, 185, 129, 0.22)',
+        negativeFill: 'rgba(244, 63, 94, 0.22)',
+        positiveStroke: 'rgba(52, 211, 153, 0.72)',
+        negativeStroke: 'rgba(251, 113, 133, 0.72)',
+        strokeWidth: 1.1,
+        dashed: false,
+        breakOnFlip: false,
+        strokeMode: 'both',
+      });
+      kumoSeries.setData(
+        ichimoku.cloud.map((c) => ({
+          time: c.time as Time,
+          upper: c.spanA,
+          lower: c.spanB,
+          dir: c.spanA >= c.spanB ? 1 : -1,
+        }))
+      );
+
+      if (ichimoku.tenkan.length > 0) {
+        const tenkanLine = chart.addLineSeries({
+          color: '#38bdf8',
+          lineWidth: 1.3 as any,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          title: '轉換線(9)',
+        });
+        tenkanLine.setData(ichimoku.tenkan);
+      }
+      if (ichimoku.kijun.length > 0) {
+        const kijunLine = chart.addLineSeries({
+          color: '#fb923c',
+          lineWidth: 1.4 as any,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          title: '基準線(26)',
+        });
+        kijunLine.setData(ichimoku.kijun);
+      }
+    }
+
+    // (B) 布林通道 (Bollinger Bands 20, 2) with translucent violet fill
+    const bollingerSeries = technical.bollinger?.series || [];
+    if (showBollinger && bollingerSeries.length > 0) {
+      const bbBand = chart.addCustomSeries(new BandCloudSeries(), {
+        positiveFill: 'rgba(139, 92, 246, 0.14)',
+        negativeFill: 'rgba(139, 92, 246, 0.14)',
+        positiveStroke: 'rgba(167, 139, 250, 0.85)',
+        negativeStroke: 'rgba(167, 139, 250, 0.85)',
+        strokeWidth: 1.2,
+        dashed: true,
+        breakOnFlip: false,
+        strokeMode: 'both',
+      });
+      bbBand.setData(
+        bollingerSeries.map((b) => ({
+          time: b.time as Time,
+          upper: b.upper,
+          lower: b.lower,
+          dir: 1,
+        }))
+      );
+
+      const middleLine = chart.addLineSeries({
+        color: '#f59e0b',
+        lineWidth: 1.3 as any,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        title: '布林中軌',
+      });
+      middleLine.setData(bollingerSeries.map((b) => ({ time: b.time, value: b.middle })));
+    }
+
+    // (C) Vegas 維加斯隧道 (EMA 144/169 主隧道 + EMA 576/676 長隧道 + EMA 12 過濾線)
+    const vegas = technical.vegasTunnel;
+    if (showVegas && vegas) {
+      if (vegas.tunnel1.length > 0) {
+        const t1Series = chart.addCustomSeries(new BandCloudSeries(), {
+          positiveFill: 'rgba(6, 182, 212, 0.24)',
+          negativeFill: 'rgba(249, 115, 22, 0.24)',
+          positiveStroke: 'rgba(34, 211, 238, 0.9)',
+          negativeStroke: 'rgba(251, 146, 60, 0.9)',
+          strokeWidth: 1.3,
+          dashed: false,
+          breakOnFlip: false,
+          strokeMode: 'both',
+        });
+        t1Series.setData(
+          vegas.tunnel1.map((t) => ({
+            time: t.time as Time,
+            upper: t.ema144,
+            lower: t.ema169,
+            dir: t.ema144 >= t.ema169 ? 1 : -1,
+          }))
+        );
+      }
+
+      if (vegas.tunnel2.length > 0) {
+        const t2Series = chart.addCustomSeries(new BandCloudSeries(), {
+          positiveFill: 'rgba(168, 85, 247, 0.22)',
+          negativeFill: 'rgba(236, 72, 153, 0.22)',
+          positiveStroke: 'rgba(192, 132, 252, 0.85)',
+          negativeStroke: 'rgba(244, 114, 182, 0.85)',
+          strokeWidth: 1.2,
+          dashed: true,
+          breakOnFlip: false,
+          strokeMode: 'both',
+        });
+        t2Series.setData(
+          vegas.tunnel2.map((t) => ({
+            time: t.time as Time,
+            upper: t.ema576,
+            lower: t.ema676,
+            dir: t.ema576 >= t.ema676 ? 1 : -1,
+          }))
+        );
+      }
+
+      if (vegas.ema12.length > 0) {
+        const filterLine = chart.addLineSeries({
+          color: '#fef08a',
+          lineWidth: 1.1 as any,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          title: 'EMA12過濾',
+        });
+        filterLine.setData(vegas.ema12);
+      }
+    }
+
+    // (D) 超級趨勢 (Supertrend 10, 3) single-sided shaded band & stop line
+    const stSeriesData = technical.supertrend?.series || [];
+    if (showSupertrend && stSeriesData.length > 0) {
+      const stCustom = chart.addCustomSeries(new BandCloudSeries(), {
+        positiveFill: 'rgba(16, 185, 129, 0.16)',
+        negativeFill: 'rgba(244, 63, 94, 0.16)',
+        positiveStroke: '#10b981',
+        negativeStroke: '#f43f5e',
+        strokeWidth: 2,
+        dashed: false,
+        breakOnFlip: true,
+        strokeMode: 'lowerOnly',
+      });
+      stCustom.setData(
+        stSeriesData.map((pt) => ({
+          time: pt.time as Time,
+          upper: pt.close,
+          lower: pt.value,
+          dir: pt.direction,
+        }))
+      );
+    }
+
+    // (E) EMA 均線彩虹飄帶 (10-line gradient ribbon)
+    const ribbonLines = technical.emaRibbon?.lines || [];
+    if (showEmaRibbon && ribbonLines.length > 0) {
+      for (const line of ribbonLines) {
+        const s = chart.addLineSeries({
+          color: line.color,
+          lineWidth: 1.15 as any,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: false,
+        });
+        s.setData(line.points);
+      }
+    }
+
+    // 2. Main Candlesticks + TD Sequential Markers
     const upColor = redUp ? '#ef4444' : '#10b981';
     const downColor = redUp ? '#10b981' : '#ef4444';
 
@@ -107,7 +305,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
       }))
     );
 
-    // 神奇九轉 (TD Sequential) 標記疊加於 K 棒上方／下方
+    const tdSequentialSeries = technical.tdSequential?.series || [];
     if (showTd9 && tdSequentialSeries.length > 0) {
       const candleTimes = new Set(candles.map((c) => c.time));
       const markers: SeriesMarker<Time>[] = tdSequentialSeries
@@ -140,12 +338,28 @@ export const CandleChart: React.FC<CandleChartProps> = ({
       candleSeries.setMarkers(markers);
     }
 
+    // 3. User-selected K-line Moving Averages (MA10 / 20 / 30 / 60 / 120)
+    for (const cfg of MA_CONFIGS) {
+      if (!selectedMAs[cfg.period]) continue;
+      const pts = computeSmaPoints(candles, cfg.period);
+      if (pts.length === 0) continue;
+      const maLine = chart.addLineSeries({
+        color: cfg.color,
+        lineWidth: 1.5 as any,
+        priceLineVisible: false,
+        lastValueVisible: true,
+        title: cfg.label,
+      });
+      maLine.setData(pts);
+    }
+
+    // 4. Volume Histogram
     const volumeSeries = chart.addHistogramSeries({
       priceFormat: { type: 'volume' },
       priceScaleId: '',
     });
     volumeSeries.priceScale().applyOptions({
-      scaleMargins: { top: 0.84, bottom: 0 },
+      scaleMargins: { top: 0.85, bottom: 0 },
     });
     volumeSeries.setData(
       candles.map((c) => ({
@@ -162,48 +376,6 @@ export const CandleChart: React.FC<CandleChartProps> = ({
       }))
     );
 
-    // 布林帶 (Bollinger Bands 20, 2)
-    if (showBollinger && bollingerSeries.length > 0) {
-      const upperLine = chart.addLineSeries({
-        color: '#a78bfa',
-        lineWidth: 1.5 as any,
-        lineStyle: LineStyle.Dashed,
-        priceLineVisible: false,
-        lastValueVisible: true,
-        title: '布林上軌',
-      });
-      upperLine.setData(bollingerSeries.map((b) => ({ time: b.time, value: b.upper })));
-
-      const middleLine = chart.addLineSeries({
-        color: '#f59e0b',
-        lineWidth: 1.5 as any,
-        priceLineVisible: false,
-        lastValueVisible: true,
-        title: '布林中軌(MA20)',
-      });
-      middleLine.setData(bollingerSeries.map((b) => ({ time: b.time, value: b.middle })));
-
-      const lowerLine = chart.addLineSeries({
-        color: '#a78bfa',
-        lineWidth: 1.5 as any,
-        lineStyle: LineStyle.Dashed,
-        priceLineVisible: false,
-        lastValueVisible: true,
-        title: '布林下軌',
-      });
-      lowerLine.setData(bollingerSeries.map((b) => ({ time: b.time, value: b.lower })));
-    }
-
-    if (showMA60) {
-      const ma60 = chart.addLineSeries({
-        color: '#38bdf8',
-        lineWidth: 1.5 as any,
-        priceLineVisible: false,
-        title: 'MA60',
-      });
-      ma60.setData(computeSmaPoints(candles, 60));
-    }
-
     chart.timeScale().fitContent();
 
     const resizeObserver = new ResizeObserver((entries) => {
@@ -218,7 +390,20 @@ export const CandleChart: React.FC<CandleChartProps> = ({
       chart.remove();
       chartRef.current = null;
     };
-  }, [candles, bollingerSeries, tdSequentialSeries, redUp, showBollinger, showTd9, tdOnlyHighCount, showMA60, mode]);
+  }, [
+    candles,
+    technical,
+    redUp,
+    showIchimoku,
+    showEmaRibbon,
+    showVegas,
+    showSupertrend,
+    showBollinger,
+    showTd9,
+    tdOnlyHighCount,
+    selectedMAs,
+    mode,
+  ]);
 
   const tvIframeSrc = tvSymbol
     ? `https://s.tradingview.com/widgetembed/?symbol=${encodeURIComponent(
@@ -226,10 +411,13 @@ export const CandleChart: React.FC<CandleChartProps> = ({
       )}&interval=D&hidesidetoolbar=0&symboledit=0&saveimage=0&toolbarbg=0f172a&studies=%5B%22BB%40tv-basicstudies%22%5D&theme=dark&style=1&timezone=Asia%2FTaipei&locale=zh_TW`
     : '';
 
+  const vegasInsufficient = showVegas && (!technical.vegasTunnel || technical.vegasTunnel.tunnel1.length === 0);
+
   return (
     <div className="bg-slate-950/80 border border-slate-800 rounded-xl overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-800 bg-slate-900/70">
-        <div className="flex flex-wrap items-center gap-1.5">
+      {/* Row 1: Timeframe + Native/TV mode */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-800 bg-slate-900/75">
+        <div className="flex flex-wrap items-center gap-1">
           {mode === 'native' &&
             RANGES.map((r) => (
               <button
@@ -237,58 +425,15 @@ export const CandleChart: React.FC<CandleChartProps> = ({
                 onClick={() => onRangeChange(r.key)}
                 className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
                   rangeKey === r.key
-                    ? 'bg-amber-500 text-slate-950 font-semibold'
+                    ? 'bg-amber-500 text-slate-950 font-bold'
                     : 'text-slate-300 hover:bg-slate-800'
                 }`}
               >
                 {r.label}
               </button>
             ))}
-          {mode === 'native' && (
-            <>
-              <span className="w-px h-4 bg-slate-700 mx-1 hidden sm:inline-block" />
-              <button
-                onClick={() => setShowBollinger((v) => !v)}
-                className={`px-2.5 py-1 text-xs rounded-md border transition-colors ${
-                  showBollinger
-                    ? 'border-violet-400/60 bg-violet-500/20 text-violet-200 font-semibold'
-                    : 'border-slate-700 text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                布林帶 (20,2)
-              </button>
-              <button
-                onClick={() => setShowTd9((v) => !v)}
-                className={`px-2.5 py-1 text-xs rounded-md border transition-colors ${
-                  showTd9
-                    ? 'border-rose-400/60 bg-rose-500/20 text-rose-200 font-semibold'
-                    : 'border-slate-700 text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                神奇九轉
-              </button>
-              {showTd9 && (
-                <button
-                  onClick={() => setTdOnlyHighCount((v) => !v)}
-                  className="px-2 py-1 text-[11px] rounded-md border border-slate-700 bg-slate-900 text-slate-300 hover:text-white"
-                  title="切換顯示 1-9 全序列或僅 7-9 轉折區"
-                >
-                  {tdOnlyHighCount ? '僅 7-9 轉' : '全 1-9 轉'}
-                </button>
-              )}
-              <button
-                onClick={() => setShowMA60((v) => !v)}
-                className={`px-2.5 py-1 text-xs rounded-md border transition-colors ${
-                  showMA60
-                    ? 'border-sky-400/50 bg-sky-500/15 text-sky-300'
-                    : 'border-slate-700 text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                季線 MA60
-              </button>
-            </>
-          )}
         </div>
+
         <div className="flex items-center gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800">
           <button
             onClick={() => setMode('native')}
@@ -298,7 +443,7 @@ export const CandleChart: React.FC<CandleChartProps> = ({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            標準 K 線圖
+            自選指標 K 線圖
           </button>
           {tvSymbol && (
             <button
@@ -315,44 +460,154 @@ export const CandleChart: React.FC<CandleChartProps> = ({
         </div>
       </div>
 
+      {/* Row 2: Selectable Ribbon / Cloud / MA Overlay Selector */}
+      {mode === 'native' && (
+        <div className="px-4 py-2.5 border-b border-slate-800/90 bg-slate-950/70 space-y-2 text-xs">
+          {/* Clouds & Ribbons */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-slate-400 mr-1">飄帶與通道：</span>
+            <button
+              onClick={() => setShowIchimoku((v) => !v)}
+              className={`px-2.5 py-1 rounded-md border transition-colors ${
+                showIchimoku
+                  ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200 font-semibold'
+                  : 'border-slate-700/80 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              一目均衡表雲帶
+            </button>
+            <button
+              onClick={() => setShowEmaRibbon((v) => !v)}
+              className={`px-2.5 py-1 rounded-md border transition-colors ${
+                showEmaRibbon
+                  ? 'border-orange-400/60 bg-orange-500/20 text-orange-200 font-semibold'
+                  : 'border-slate-700/80 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              EMA 彩虹飄帶
+            </button>
+            <button
+              onClick={() => setShowVegas((v) => !v)}
+              className={`px-2.5 py-1 rounded-md border transition-colors ${
+                showVegas
+                  ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200 font-semibold'
+                  : 'border-slate-700/80 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Vegas 隧道 (144/169)
+            </button>
+            <button
+              onClick={() => setShowSupertrend((v) => !v)}
+              className={`px-2.5 py-1 rounded-md border transition-colors ${
+                showSupertrend
+                  ? 'border-teal-400/60 bg-teal-500/20 text-teal-200 font-semibold'
+                  : 'border-slate-700/80 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              超級趨勢
+            </button>
+            <button
+              onClick={() => setShowBollinger((v) => !v)}
+              className={`px-2.5 py-1 rounded-md border transition-colors ${
+                showBollinger
+                  ? 'border-violet-400/60 bg-violet-500/20 text-violet-200 font-semibold'
+                  : 'border-slate-700/80 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              布林通道 (20,2)
+            </button>
+            <button
+              onClick={() => setShowTd9((v) => !v)}
+              className={`px-2.5 py-1 rounded-md border transition-colors ${
+                showTd9
+                  ? 'border-rose-400/60 bg-rose-500/20 text-rose-200 font-semibold'
+                  : 'border-slate-700/80 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              神奇九轉
+            </button>
+            {showTd9 && (
+              <button
+                onClick={() => setTdOnlyHighCount((v) => !v)}
+                className="px-2 py-1 text-[11px] rounded-md border border-slate-700 bg-slate-900 text-slate-300 hover:text-white"
+              >
+                {tdOnlyHighCount ? '僅 7-9 轉' : '全 1-9 轉'}
+              </button>
+            )}
+          </div>
+
+          {/* K-line MAs: MA10 / MA20 / MA30 / MA60 / MA120 */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-slate-400 mr-1">K 線均線：</span>
+            {MA_CONFIGS.map((m) => {
+              const active = Boolean(selectedMAs[m.period]);
+              return (
+                <button
+                  key={m.period}
+                  onClick={() => toggleMA(m.period)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border transition-colors font-mono ${
+                    active
+                      ? 'bg-slate-800 border-slate-500 text-white font-semibold'
+                      : 'border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                  }`}
+                >
+                  <span
+                    className="w-2.5 h-0.5 inline-block rounded-full"
+                    style={{ backgroundColor: m.color }}
+                  />
+                  {m.label}
+                </button>
+              );
+            })}
+            {vegasInsufficient && (
+              <button
+                onClick={() => onRangeChange('1y')}
+                className="ml-auto text-[11px] text-cyan-300 hover:underline"
+              >
+                提示：Vegas 隧道需至少 169 根 K 棒，點此切換至 1 年或 3 年日線
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {mode === 'native' ? (
         <div className="relative">
           {loading && (
             <div className="absolute inset-0 z-10 bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center text-xs text-slate-300">
-              載入 K 線與指標資料中…
+              載入 K 線與飄帶指標資料中…
             </div>
           )}
-          <div ref={containerRef} className="w-full h-[390px]" />
-          <div className="px-4 py-1.5 border-t border-slate-800/80 flex flex-wrap items-center gap-4 text-[11px] text-slate-400">
+          <div ref={containerRef} className="w-full h-[430px]" />
+          <div className="px-4 py-1.5 border-t border-slate-800/80 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
+            {showIchimoku && (
+              <span className="text-emerald-300">
+                一目均衡表：綠雲多頭／紅雲空頭（向右延伸 26 交易日）＋轉換線(藍)／基準線(橘)
+              </span>
+            )}
+            {showEmaRibbon && (
+              <span className="text-orange-300">EMA 彩虹飄帶：8→120 共 10 條漸層均線</span>
+            )}
+            {showVegas && (
+              <span className="text-cyan-300">
+                Vegas 隧道：EMA 144/169（青／橘帶）＋EMA 12 過濾線（3年日線自動疊加 EMA 576/676）
+              </span>
+            )}
+            {showSupertrend && (
+              <span className="text-teal-300">
+                超級趨勢 (10,3)：單邊綠帶多頭移動停利／紅帶空頭壓力
+              </span>
+            )}
             {showBollinger && (
-              <>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-3 border-t-2 border-dashed border-violet-400 inline-block" /> 布林上下軌 (±2σ)
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-0.5 bg-amber-500 inline-block" /> 中軌 MA20
-                </span>
-              </>
+              <span className="text-violet-300">布林通道 (20,2)：紫帶 ±2σ＋琥珀中軌</span>
             )}
             {showTd9 && (
-              <>
-                <span className="flex items-center gap-1.5 text-rose-300">
-                  ▼ 上方 1–高9：上漲序列（高9留意轉折）
-                </span>
-                <span className="flex items-center gap-1.5 text-emerald-300">
-                  ▲ 下方 1–低9：下跌序列（低9留意反彈）
-                </span>
-              </>
-            )}
-            {showMA60 && (
-              <span className="flex items-center gap-1.5">
-                <span className="w-2.5 h-0.5 bg-sky-400 inline-block" /> MA60 季線
-              </span>
+              <span className="text-rose-300">神奇九轉：上紅 高1–高9 ／ 下綠 低1–低9</span>
             )}
           </div>
         </div>
       ) : (
-        <div className="w-full h-[420px] bg-slate-950">
+        <div className="w-full h-[450px] bg-slate-950">
           <iframe
             title="進階技術畫線圖"
             src={tvIframeSrc}

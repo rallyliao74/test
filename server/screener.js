@@ -61,6 +61,8 @@ function attachInsightsToRow(row) {
   const insights = buildProInsights({
     symbol: row.symbol,
     sectorZh: row.sectorZh,
+    industryZh: row.industryZh,
+    nameZh: row.nameZh,
     price: row.price,
     pe: row.pe,
     pb: row.pb,
@@ -100,6 +102,9 @@ function attachInsightsToRow(row) {
     fairValueHigh: insights.fairValue?.fairValueHigh ?? null,
     fairValueUpsidePct: insights.fairValue?.fairValueUpsidePct ?? null,
     fairValueLabelZh: insights.fairValue?.fairValueLabelZh ?? '—',
+    fairValueModelCount: insights.fairValue?.fairValueModelCount ?? 0,
+    fairValueProfileZh: insights.fairValue?.valuationProfileZh ?? null,
+    fairValueIsSingleModel: Boolean(insights.fairValue?.isSingleModel),
     healthScore: insights.health?.healthScore ?? null,
     healthLabelZh: insights.health?.healthLabelZh ?? '—',
     healthBreakdown: insights.health?.breakdown ?? null,

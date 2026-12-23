@@ -518,9 +518,19 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
                           <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-4 space-y-3">
                             <div className="flex items-start justify-between gap-2">
                               <div>
-                                <div className="text-sm font-bold text-white flex items-center gap-1.5">
+                                <div className="text-sm font-bold text-white flex flex-wrap items-center gap-1.5">
                                   <Scale className="w-4 h-4 text-amber-400" />
                                   公允價值估值區間 (Fair Value)
+                                  {detail.proInsights.fairValue.valuationProfileZh && (
+                                    <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/35 text-sky-300 text-[10px] font-semibold">
+                                      {detail.proInsights.fairValue.valuationProfileZh}
+                                    </span>
+                                  )}
+                                  {detail.proInsights.fairValue.isSingleModel && (
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-semibold">
+                                      僅 1 模型・參考度低
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-[11px] text-slate-400 mt-0.5">
                                   綜合 {detail.proInsights.fairValue.fairValueModelCount}{' '}

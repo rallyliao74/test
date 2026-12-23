@@ -570,6 +570,8 @@ export async function getInstrumentDetail(canonicalSymbol, rangeKey = '1y') {
   const proInsights = buildProInsights({
     symbol: info.symbol,
     sectorZh: info.category === 'etf' || info.category === 'tw_etf' || info.category === 'us_etf' ? 'ETF 指數' : resolvedSectorZh,
+    industryZh: resolvedIndustryZh,
+    nameZh: info.nameZh,
     price: liveQuote.price,
     return1m: calcCandleRet(21),
     return3m: calcCandleRet(63),

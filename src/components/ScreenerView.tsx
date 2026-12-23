@@ -2168,11 +2168,26 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
                           <td className="px-2.5 py-2.5 text-right font-mono tabular-nums text-slate-300 whitespace-nowrap">
                             {r.fairValue ? (
                               <div>
-                                <span className="text-amber-200 font-bold">
-                                  {formatRawNumber(r.fairValue)}
-                                </span>
+                                <div className="flex items-center justify-end gap-1">
+                                  <span className="text-amber-200 font-bold">
+                                    {formatRawNumber(r.fairValue)}
+                                  </span>
+                                  {r.fairValueIsSingleModel && (
+                                    <span
+                                      title="該股缺乏完整財報成長率，僅以 1 套本益比模型推算，參考度較低"
+                                      className="font-sans px-1 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[9px] font-semibold"
+                                    >
+                                      僅1模型
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="text-[10px] text-slate-500">
                                   {formatRawNumber(r.fairValueLow)}–{formatRawNumber(r.fairValueHigh)}
+                                  {r.fairValueProfileZh && (
+                                    <span className="font-sans ml-1 text-slate-500">
+                                      · {r.fairValueProfileZh.replace('模型', '')}
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             ) : (

@@ -277,6 +277,8 @@ export interface FairValueEstimate {
   fairValueLabelZh: string;
   fairValueUncertaintyZh: string;
   fairValueModelCount: number;
+  valuationProfileZh?: string;
+  isSingleModel?: boolean;
   models: FairValueModelPoint[];
 }
 
@@ -452,6 +454,9 @@ export interface ScreenerRow {
   fairValueHigh?: number | null;
   fairValueUpsidePct?: number | null;
   fairValueLabelZh?: string;
+  fairValueModelCount?: number;
+  fairValueProfileZh?: string | null;
+  fairValueIsSingleModel?: boolean;
   healthScore?: number | null;
   healthLabelZh?: string;
   healthBreakdown?: HealthBreakdown | null;

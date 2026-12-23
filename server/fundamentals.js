@@ -152,60 +152,196 @@ const SECTOR_BASE_PE = {
   營建不動產: 14,
 };
 
+const CYCLICAL_SYMBOLS = new Set([
+  'TW:2408', // 南亞科
+  'TW:2344', // 華邦電
+  'TW:2337', // 旺宏
+  'TW:2409', // 友達
+  'TW:3481', // 群創
+  'TW:6116', // 彩晶
+  'TW:3006', // 晶豪科
+  'TW:2603', // 長榮
+  'TW:2609', // 陽明
+  'TW:2615', // 萬海
+  'TW:2002', // 中鋼
+  'TW:1301', // 台塑
+  'TW:1303', // 南亞
+  'TW:1326', // 台化
+  'TW:6505', // 台塑化
+  'US:MU',
+  'US:XOM',
+  'US:CVX',
+  'US:FCX',
+]);
+
+function detectValuationProfile({ symbol, sectorZh, industryZh, nameZh }) {
+  const ind = `${industryZh || ''} ${nameZh || ''}`;
+  if (
+    (symbol && CYCLICAL_SYMBOLS.has(symbol)) ||
+    sectorZh === '航運' ||
+    sectorZh === '原物料' ||
+    sectorZh === '傳產原物料' ||
+    /(記憶體|面板|石油|天然氣|鋼鐵|塑膠|水泥|造紙|玻璃|橡膠|銅礦|航運|貨櫃)/.test(ind)
+  ) {
+    return { key: 'cyclical', labelZh: '景氣循環模型' };
+  }
+  if (
+    sectorZh === '金融' ||
+    sectorZh === '營建不動產' ||
+    /(銀行|金控|壽險|REIT|不動產|營建)/.test(ind)
+  ) {
+    return { key: 'financial', labelZh: '金融淨值模型' };
+  }
+  if (
+    sectorZh === '科技' ||
+    sectorZh === '通訊服務' ||
+    sectorZh === '醫療保健' ||
+    sectorZh === '非必需消費'
+  ) {
+    return { key: 'growth', labelZh: '成長股模型' };
+  }
+  return { key: 'value', labelZh: '價值防禦模型' };
+}
+
 /**
- * 1. 多模型公允價值區間估算 (Fair Value Range)
- * 回傳保守下緣、模型均值、樂觀上緣、上行空間 (%)、估值標籤與模型不確定度。
+ * 1. 多模型公允價值區間估算 (Fair Value Range — 依產業流派分流 + 景氣循環防呆 + 單模型信心標記)
  */
-export function computeFairValue({ price, pe, pb, peg, roe, epsGrowth, sectorZh, isEtf }) {
+export function computeFairValue({
+  symbol,
+  price,
+  pe,
+  pb,
+  peg,
+  divYield,
+  roe,
+  epsGrowth,
+  sectorZh,
+  industryZh,
+  nameZh,
+  isEtf,
+}) {
   if (isEtf || !price || price <= 0) return null;
+
+  const profile = detectValuationProfile({ symbol, sectorZh, industryZh, nameZh });
   const models = [];
   const eps = pe && pe > 0 ? price / pe : null;
   const bvps = pb && pb > 0 ? price / pb : null;
 
-  // Model 1: 同業板塊合理本益比（結合 ROE 品質微調）
-  if (eps && eps > 0) {
-    const basePe = SECTOR_BASE_PE[sectorZh] || 18;
-    const roeAdj =
-      roe !== null && roe !== undefined
-        ? clamp(1 + ((roe - 15) / 100) * 0.55, 0.78, 1.45)
-        : 1;
-    const targetPe = clamp(basePe * roeAdj, 7, 45);
-    models.push({ nameZh: '同業本益比模型', value: round(eps * targetPe) });
-  }
-
-  // Model 2: PEG 盈餘成長合理倍數
-  if (eps && eps > 0 && epsGrowth !== null && epsGrowth !== undefined && epsGrowth > 4) {
-    const growthPe = clamp(epsGrowth * 1.15, 11, 46);
-    models.push({ nameZh: 'PEG 成長倍數模型', value: round(eps * growthPe) });
-  } else if (eps && eps > 0 && peg && peg > 0 && pe && pe > 0) {
-    const impliedGrowth = pe / peg;
-    const growthPe = clamp(impliedGrowth * 1.1, 11, 42);
-    models.push({ nameZh: 'PEG 成長倍數模型', value: round(eps * growthPe) });
-  }
-
-  // Model 3: ROE 合理股價淨值比 (Justified P/B)
-  if (bvps && bvps > 0 && roe !== null && roe !== undefined && roe > 4) {
-    const fairPb = clamp(roe / 9.5, 0.85, 16);
-    const val = bvps * fairPb;
-    // 防止極端輕資產高槓桿 (如超高 P/B 軟體/消費股) 過度偏離
-    if (val >= price * 0.35 && val <= price * 2.4) {
-      models.push({ nameZh: 'ROE 淨值倍數模型', value: round(val) });
+  if (profile.key === 'cyclical') {
+    // 景氣循環股（記憶體、面板、航運、原物料、油氣）：以 P/B 淨值區間為主、保守週期本益比為輔，防止獲利高峰低 P/E 陷阱
+    if (bvps && bvps > 0) {
+      const fairPb =
+        roe !== null && roe !== undefined && roe > 6
+          ? clamp(0.95 + roe / 18, 1.0, 2.2)
+          : 1.35;
+      models.push({ nameZh: '景氣循環淨值模型 (P/B)', value: round(bvps * fairPb) });
     }
-  }
-
-  // Model 4: 葛拉漢修正內在價值 (Modified Graham)
-  if (eps && eps > 0 && bvps && bvps > 0) {
-    const multiplier = sectorZh === '科技' || sectorZh === '醫療保健' ? 32 : 22.5;
-    const graham = Math.sqrt(multiplier * eps * bvps);
-    if (graham >= price * 0.35 && graham <= price * 2.2) {
-      models.push({ nameZh: '葛拉漢修正價值模型', value: round(graham) });
+    if (eps && eps > 0) {
+      const isPeakTrap = pe < 9 && pb !== null && pb >= 1.8;
+      const baseCyclePe = sectorZh === '航運' ? 7.5 : isPeakTrap ? 9.5 : 11.5;
+      let cycleVal = eps * baseCyclePe;
+      // 防止獲利高峰年 EPS 過高把合理價拉離淨值太多
+      if (bvps && bvps > 0 && cycleVal > bvps * 2.2) {
+        cycleVal = bvps * 2.2;
+      }
+      models.push({ nameZh: '保守週期本益比模型', value: round(cycleVal) });
+    }
+    if (divYield && divYield >= 2.5) {
+      const divVal = price * (divYield / 5.5);
+      if (divVal >= price * 0.45 && divVal <= price * 1.7) {
+        models.push({ nameZh: '週期股息收益模型', value: round(divVal) });
+      }
+    }
+  } else if (profile.key === 'financial') {
+    // 金融股與營建／REITs：以 ROE 合理淨值比為核心
+    if (bvps && bvps > 0) {
+      const fairPb =
+        roe !== null && roe !== undefined && roe > 4
+          ? clamp(roe / 9.2, 0.85, 3.0)
+          : 1.35;
+      models.push({ nameZh: 'ROE 淨值倍數模型 (P/B)', value: round(bvps * fairPb) });
+    }
+    if (eps && eps > 0) {
+      const baseFinPe = sectorZh === '金融' ? 13.0 : 14.0;
+      const roeAdj =
+        roe !== null && roe !== undefined ? clamp(1 + ((roe - 12) / 100) * 0.5, 0.85, 1.28) : 1;
+      models.push({ nameZh: '金融同業本益比模型', value: round(eps * clamp(baseFinPe * roeAdj, 8, 18)) });
+    }
+    if (divYield && divYield >= 2.0) {
+      const divVal = price * (divYield / 4.2);
+      if (divVal >= price * 0.5 && divVal <= price * 1.75) {
+        models.push({ nameZh: '金融股息折現模型', value: round(divVal) });
+      }
+    }
+  } else if (profile.key === 'growth') {
+    // 科技、AI、通訊、醫療與成長消費：以盈餘與成長倍數為核心，不混入傳統低淨值比拉寬區間
+    if (eps && eps > 0) {
+      const basePe =
+        sectorZh === '科技' ? 24 : sectorZh === '通訊服務' ? 21 : sectorZh === '醫療保健' ? 22 : 22;
+      const roeAdj =
+        roe !== null && roe !== undefined
+          ? clamp(1 + ((roe - 15) / 100) * 0.45, 0.82, 1.32)
+          : 1;
+      const targetPe = clamp(basePe * roeAdj, 11, 35);
+      models.push({ nameZh: '同業本益比品質模型', value: round(eps * targetPe) });
+    }
+    if (eps && eps > 0 && epsGrowth !== null && epsGrowth !== undefined && epsGrowth > 4) {
+      const growthPe = clamp(epsGrowth * 0.85, 13, 36);
+      models.push({ nameZh: 'PEG 成長倍數模型', value: round(eps * growthPe) });
+    } else if (eps && eps > 0 && peg && peg > 0 && pe && pe > 0) {
+      const impliedGrowth = pe / peg;
+      const growthPe = clamp(impliedGrowth * 0.88, 13, 34);
+      models.push({ nameZh: 'PEG 成長倍數模型', value: round(eps * growthPe) });
+    }
+    if (eps && eps > 0 && roe !== null && roe !== undefined && roe >= 12) {
+      const eyPe = clamp(18.5 + (roe - 15) * 0.28, 15, 30);
+      models.push({ nameZh: '盈餘殖利率品質模型', value: round(eps * eyPe) });
+    }
+    // 僅針對低淨值比 (P/B <= 4.0) 價值型科技股才納入葛拉漢修正價值，避免輕資產高 ROE 龍頭被淨值法嚴重低估
+    if (eps && eps > 0 && bvps && bvps > 0 && pb !== null && pb <= 4.0) {
+      const graham = Math.sqrt(28 * eps * bvps);
+      if (graham >= price * 0.45 && graham <= price * 1.9) {
+        models.push({ nameZh: '葛拉漢修正價值模型', value: round(graham) });
+      }
+    }
+  } else {
+    // 穩健防禦消費、公用事業、工業與重電
+    if (eps && eps > 0) {
+      const basePe = SECTOR_BASE_PE[sectorZh] || 18;
+      const roeAdj =
+        roe !== null && roe !== undefined ? clamp(1 + ((roe - 14) / 100) * 0.45, 0.82, 1.3) : 1;
+      models.push({ nameZh: '同業本益比模型', value: round(eps * clamp(basePe * roeAdj, 9, 28)) });
+    }
+    if (bvps && bvps > 0 && roe !== null && roe !== undefined && roe > 5 && pb !== null && pb <= 4.8) {
+      const fairPb = clamp(roe / 9.5, 0.9, 5.5);
+      const val = bvps * fairPb;
+      if (val >= price * 0.45 && val <= price * 1.9) {
+        models.push({ nameZh: 'ROE 淨值倍數模型', value: round(val) });
+      }
+    }
+    if (eps && eps > 0 && bvps && bvps > 0 && pb !== null && pb <= 4.5) {
+      const graham = Math.sqrt(22.5 * eps * bvps);
+      if (graham >= price * 0.45 && graham <= price * 1.85) {
+        models.push({ nameZh: '葛拉漢修正價值模型', value: round(graham) });
+      }
+    }
+    if (divYield && divYield >= 2.0) {
+      const divVal = price * (divYield / 3.8);
+      if (divVal >= price * 0.5 && divVal <= price * 1.75) {
+        models.push({ nameZh: '股息殖利率折現模型', value: round(divVal) });
+      }
     }
   }
 
   if (models.length === 0) return null;
 
   const vals = models.map((m) => m.value).sort((a, b) => a - b);
-  const avg = vals.reduce((acc, v) => acc + v, 0) / vals.length;
+  const mean = vals.reduce((acc, v) => acc + v, 0) / vals.length;
+  const midIdx = Math.floor(vals.length / 2);
+  const median =
+    vals.length % 2 === 1 ? vals[midIdx] : (vals[midIdx - 1] + vals[midIdx]) / 2;
+  // 3 個以上模型時採用「均值＋中位數」混合錨定，避免單一離群模型拉偏公允價
+  const avg = vals.length >= 3 ? (mean + median) / 2 : mean;
   const low = vals.length >= 2 ? vals[0] : avg * 0.88;
   const high = vals.length >= 2 ? vals[vals.length - 1] : avg * 1.12;
   const upsidePct = round(((avg - price) / price) * 100, 1);
@@ -217,8 +353,14 @@ export function computeFairValue({ price, pe, pb, peg, roe, epsGrowth, sectorZh,
   else if (upsidePct < -5) labelZh = '略微偏貴';
 
   const spreadRatio = avg > 0 ? (high - low) / avg : 0;
-  const uncertaintyZh =
-    models.length < 2 || spreadRatio > 0.45 ? '高' : spreadRatio > 0.22 ? '中' : '低';
+  const isSingleModel = models.length === 1;
+  const uncertaintyZh = isSingleModel
+    ? '高（僅 1 模型）'
+    : spreadRatio > 0.38
+      ? '高'
+      : spreadRatio > 0.2
+        ? '中'
+        : '低';
 
   return {
     fairValue: round(avg),
@@ -228,6 +370,8 @@ export function computeFairValue({ price, pe, pb, peg, roe, epsGrowth, sectorZh,
     fairValueLabelZh: labelZh,
     fairValueUncertaintyZh: uncertaintyZh,
     fairValueModelCount: models.length,
+    valuationProfileZh: profile.labelZh,
+    isSingleModel,
     models,
   };
 }
@@ -436,6 +580,8 @@ export function computePiotroskiFScore({
 export function buildProInsights({
   symbol,
   sectorZh,
+  industryZh,
+  nameZh,
   price,
   pe,
   pb,
@@ -451,6 +597,7 @@ export function buildProInsights({
   const isEtf = Boolean(core?.isEtf || sectorZh === 'ETF 指數');
   const merged = {
     sectorZh: sectorZh || core?.sectorZh || '綜合',
+    industryZh: industryZh || core?.industryZh || '',
     pe: pe ?? core?.pe ?? null,
     pb: pb ?? core?.pb ?? null,
     peg: peg ?? core?.peg ?? null,
@@ -474,13 +621,17 @@ export function buildProInsights({
   };
 
   const fv = computeFairValue({
+    symbol,
     price,
     pe: merged.pe,
     pb: merged.pb,
     peg: merged.peg,
+    divYield: merged.divYield,
     roe: merged.roe,
     epsGrowth: merged.epsGrowth,
     sectorZh: merged.sectorZh,
+    industryZh: merged.industryZh,
+    nameZh: nameZh || core?.nameZh || '',
     isEtf,
   });
 

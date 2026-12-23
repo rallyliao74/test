@@ -1,4 +1,9 @@
 import { INSTRUMENT_CATALOG } from './catalog.js';
+import {
+  TW_CORE_FUNDAMENTALS,
+  US_CORE_FUNDAMENTALS,
+  buildProInsights,
+} from './fundamentals.js';
 import { getInstrumentDetail } from './marketData.js';
 
 const SCREENER_TTL_MS = 5 * 60 * 1000;
@@ -39,74 +44,8 @@ async function fetchJson(url, timeoutMs = 8000, headers = {}) {
   }
 }
 
-// Expanded fundamental universe for major US & TW leaders (used for Screener enrichment + resilient fallback)
-const US_SCREENER_UNIVERSE = [
-  { symbol: 'US:NVDA', nameZh: '輝達 NVIDIA', exchangeZh: '那斯達克', sectorZh: '科技', industryZh: '半導體與 AI', marketCapB: 3480, pe: 48.2, pb: 52.4, divYield: 0.03, peg: 1.18, beta: 1.66 },
-  { symbol: 'US:AAPL', nameZh: '蘋果 Apple', exchangeZh: '那斯達克', sectorZh: '科技', industryZh: '消費性電子', marketCapB: 3750, pe: 36.8, pb: 58.1, divYield: 0.41, peg: 2.35, beta: 1.24 },
-  { symbol: 'US:MSFT', nameZh: '微軟 Microsoft', exchangeZh: '那斯達克', sectorZh: '科技', industryZh: '雲端與軟體', marketCapB: 3320, pe: 35.4, pb: 11.8, divYield: 0.74, peg: 2.12, beta: 0.91 },
-  { symbol: 'US:AMZN', nameZh: '亞馬遜 Amazon', exchangeZh: '那斯達克', sectorZh: '非必需消費', industryZh: '電商與雲端', marketCapB: 2360, pe: 44.5, pb: 9.2, divYield: 0, peg: 1.68, beta: 1.15 },
-  { symbol: 'US:GOOGL', nameZh: 'Alphabet (Google)', exchangeZh: '那斯達克', sectorZh: '通訊服務', industryZh: '網際網路與 AI', marketCapB: 2380, pe: 24.6, pb: 7.4, divYield: 0.42, peg: 1.32, beta: 1.04 },
-  { symbol: 'US:META', nameZh: 'Meta Platforms', exchangeZh: '那斯達克', sectorZh: '通訊服務', industryZh: '社群與 AI', marketCapB: 1560, pe: 28.4, pb: 9.6, divYield: 0.32, peg: 1.24, beta: 1.22 },
-  { symbol: 'US:TSLA', nameZh: '特斯拉 Tesla', exchangeZh: '那斯達克', sectorZh: '非必需消費', industryZh: '電動車與儲能', marketCapB: 1320, pe: 98.5, pb: 18.2, divYield: 0, peg: 3.4, beta: 2.28 },
-  { symbol: 'US:AVGO', nameZh: '博通 Broadcom', exchangeZh: '那斯達克', sectorZh: '科技', industryZh: '半導體與網通', marketCapB: 1060, pe: 39.2, pb: 15.1, divYield: 1.05, peg: 1.48, beta: 1.18 },
-  { symbol: 'US:TSM', nameZh: '台積電 ADR', exchangeZh: '紐約證交所', sectorZh: '科技', industryZh: '晶圓代工', marketCapB: 1050, pe: 29.5, pb: 8.1, divYield: 1.28, peg: 1.15, beta: 1.29 },
-  { symbol: 'US:BRK-B', nameZh: '波克夏海瑟威 B', exchangeZh: '紐約證交所', sectorZh: '金融', industryZh: '綜合金融控股', marketCapB: 985, pe: 21.8, pb: 1.56, divYield: 0, peg: 1.85, beta: 0.86 },
-  { symbol: 'US:LLY', nameZh: '禮來 Eli Lilly', exchangeZh: '紐約證交所', sectorZh: '醫療保健', industryZh: '生技製藥', marketCapB: 760, pe: 62.4, pb: 48.0, divYield: 0.72, peg: 1.38, beta: 0.44 },
-  { symbol: 'US:JPM', nameZh: '摩根大通 JPMorgan', exchangeZh: '紐約證交所', sectorZh: '金融', industryZh: '大型商業銀行', marketCapB: 680, pe: 13.4, pb: 2.12, divYield: 2.08, peg: 1.55, beta: 1.09 },
-  { symbol: 'US:V', nameZh: 'Visa', exchangeZh: '紐約證交所', sectorZh: '金融', industryZh: '支付網路', marketCapB: 615, pe: 31.2, pb: 15.4, divYield: 0.76, peg: 2.05, beta: 0.94 },
-  { symbol: 'US:WMT', nameZh: '沃爾瑪 Walmart', exchangeZh: '紐約證交所', sectorZh: '必需消費', industryZh: '量販零售', marketCapB: 740, pe: 37.8, pb: 8.6, divYield: 0.91, peg: 2.6, beta: 0.52 },
-  { symbol: 'US:XOM', nameZh: '埃克森美孚 Exxon', exchangeZh: '紐約證交所', sectorZh: '能源', industryZh: '石油與天然氣', marketCapB: 485, pe: 13.9, pb: 1.82, divYield: 3.56, peg: 1.72, beta: 0.88 },
-  { symbol: 'US:UNH', nameZh: '聯合健康 UnitedHealth', exchangeZh: '紐約證交所', sectorZh: '醫療保健', industryZh: '醫療保險服務', marketCapB: 470, pe: 19.6, pb: 4.95, divYield: 1.62, peg: 1.44, beta: 0.59 },
-  { symbol: 'US:ORCL', nameZh: '甲骨文 Oracle', exchangeZh: '紐約證交所', sectorZh: '科技', industryZh: '企業資料庫與雲端', marketCapB: 480, pe: 34.1, pb: 36.2, divYield: 0.94, peg: 1.88, beta: 1.06 },
-  { symbol: 'US:COST', nameZh: '好市多 Costco', exchangeZh: '那斯達克', sectorZh: '必需消費', industryZh: '會員制量販', marketCapB: 425, pe: 54.2, pb: 17.5, divYield: 0.49, peg: 4.2, beta: 0.78 },
-  { symbol: 'US:NFLX', nameZh: '網飛 Netflix', exchangeZh: '那斯達克', sectorZh: '通訊服務', industryZh: '串流影音', marketCapB: 385, pe: 45.6, pb: 16.8, divYield: 0, peg: 1.62, beta: 1.32 },
-  { symbol: 'US:AMD', nameZh: '超微 AMD', exchangeZh: '那斯達克', sectorZh: '科技', industryZh: '半導體與 AI', marketCapB: 215, pe: 31.8, pb: 3.72, divYield: 0, peg: 0.96, beta: 1.69 },
-  { symbol: 'US:QCOM', nameZh: '高通 Qualcomm', exchangeZh: '那斯達克', sectorZh: '科技', industryZh: '通訊晶片', marketCapB: 178, pe: 16.8, pb: 6.75, divYield: 2.15, peg: 1.22, beta: 1.28 },
-  { symbol: 'US:PLTR', nameZh: 'Palantir 帕蘭泰爾', exchangeZh: '那斯達克', sectorZh: '科技', industryZh: 'AI 數據平台', marketCapB: 168, pe: 145.0, pb: 36.4, divYield: 0, peg: 2.85, beta: 2.55 },
-  { symbol: 'US:KO', nameZh: '可口可樂 Coca-Cola', exchangeZh: '紐約證交所', sectorZh: '必需消費', industryZh: '飲料食品', marketCapB: 272, pe: 22.8, pb: 10.4, divYield: 3.08, peg: 2.8, beta: 0.61 },
-  { symbol: 'US:JNJ', nameZh: '嬌生 Johnson & Johnson', exchangeZh: '紐約證交所', sectorZh: '醫療保健', industryZh: '製藥與醫材', marketCapB: 358, pe: 15.2, pb: 4.9, divYield: 3.34, peg: 2.1, beta: 0.54 },
-  { symbol: 'US:BAC', nameZh: '美國銀行 Bank of America', exchangeZh: '紐約證交所', sectorZh: '金融', industryZh: '商業銀行', marketCapB: 345, pe: 13.8, pb: 1.28, divYield: 2.32, peg: 1.42, beta: 1.35 },
-  { symbol: 'US:PG', nameZh: '寶僑 Procter & Gamble', exchangeZh: '紐約證交所', sectorZh: '必需消費', industryZh: '日用消費品', marketCapB: 398, pe: 25.1, pb: 7.8, divYield: 2.38, peg: 3.1, beta: 0.43 },
-  { symbol: 'US:INTC', nameZh: '英特爾 Intel', exchangeZh: '那斯達克', sectorZh: '科技', industryZh: '半導體製造', marketCapB: 92, pe: 28.4, pb: 0.92, divYield: 0, peg: 1.9, beta: 1.05 },
-  { symbol: 'US:MU', nameZh: '美光 Micron', exchangeZh: '那斯達克', sectorZh: '科技', industryZh: '記憶體半導體', marketCapB: 112, pe: 14.5, pb: 2.35, divYield: 0.46, peg: 0.68, beta: 1.32 },
-  { symbol: 'US:ARM', nameZh: '安謀 ARM Holdings', exchangeZh: '那斯達克', sectorZh: '科技', industryZh: '晶片架構 IP', marketCapB: 145, pe: 78.2, pb: 24.5, divYield: 0, peg: 2.2, beta: 1.88 },
-  { symbol: 'US:VZ', nameZh: '威瑞森 Verizon', exchangeZh: '紐約證交所', sectorZh: '通訊服務', industryZh: '電信服務', marketCapB: 174, pe: 9.2, pb: 1.78, divYield: 6.45, peg: 2.9, beta: 0.41 },
-  { symbol: 'US:SPY', nameZh: 'SPDR 標普500 ETF', exchangeZh: '美股 ETF', sectorZh: 'ETF 指數', industryZh: '大盤市值型', marketCapB: 620, pe: 25.4, pb: 4.8, divYield: 1.22, peg: null, beta: 1.0 },
-  { symbol: 'US:QQQ', nameZh: 'Invesco 那斯達克100 ETF', exchangeZh: '美股 ETF', sectorZh: 'ETF 指數', industryZh: '科技成長型', marketCapB: 315, pe: 32.1, pb: 7.6, divYield: 0.58, peg: null, beta: 1.18 },
-  { symbol: 'US:SMH', nameZh: 'VanEck 半導體 ETF', exchangeZh: '美股 ETF', sectorZh: 'ETF 指數', industryZh: '半導體主題', marketCapB: 26, pe: 33.8, pb: 8.2, divYield: 0.44, peg: null, beta: 1.48 },
-];
-
-const TW_FEATURED_META = {
-  '2330': { sectorZh: '科技', industryZh: '半導體晶圓代工', marketCapB: 28100, pe: 23.4, pb: 7.1, divYield: 1.48, peg: 0.98, beta: 1.15 },
-  '2317': { sectorZh: '科技', industryZh: '電子代工與 AI 伺服器', marketCapB: 2670, pe: 16.8, pb: 1.72, divYield: 2.85, peg: 0.92, beta: 1.18 },
-  '2454': { sectorZh: '科技', industryZh: 'IC 設計', marketCapB: 2250, pe: 21.5, pb: 5.8, divYield: 3.92, peg: 1.12, beta: 1.22 },
-  '2308': { sectorZh: '科技', industryZh: '電源與自動化', marketCapB: 1085, pe: 29.2, pb: 5.1, divYield: 1.65, peg: 1.45, beta: 0.96 },
-  '2382': { sectorZh: '科技', industryZh: 'AI 伺服器代工', marketCapB: 1135, pe: 19.8, pb: 5.4, divYield: 3.12, peg: 0.85, beta: 1.38 },
-  '2881': { sectorZh: '金融', industryZh: '金控壽險', marketCapB: 1245, pe: 10.6, pb: 1.32, divYield: 3.45, peg: 0.95, beta: 0.84 },
-  '2882': { sectorZh: '金融', industryZh: '金控壽險', marketCapB: 1005, pe: 10.2, pb: 1.24, divYield: 3.22, peg: 0.91, beta: 0.82 },
-  '2891': { sectorZh: '金融', industryZh: '商業銀行金控', marketCapB: 750, pe: 11.4, pb: 1.65, divYield: 4.82, peg: 1.05, beta: 0.72 },
-  '2886': { sectorZh: '金融', industryZh: '公股金控', marketCapB: 585, pe: 15.8, pb: 1.58, divYield: 3.85, peg: 1.35, beta: 0.58 },
-  '2884': { sectorZh: '金融', industryZh: '消費金融金控', marketCapB: 455, pe: 17.2, pb: 1.78, divYield: 4.35, peg: 1.42, beta: 0.62 },
-  '2603': { sectorZh: '航運', industryZh: '貨櫃航運', marketCapB: 482, pe: 4.6, pb: 0.96, divYield: 8.95, peg: 0.55, beta: 1.34 },
-  '2609': { sectorZh: '航運', industryZh: '貨櫃航運', marketCapB: 265, pe: 5.4, pb: 0.82, divYield: 7.4, peg: 0.62, beta: 1.29 },
-  '2303': { sectorZh: '科技', industryZh: '成熟製程晶圓代工', marketCapB: 588, pe: 11.6, pb: 1.56, divYield: 6.45, peg: 1.28, beta: 0.94 },
-  '3231': { sectorZh: '科技', industryZh: 'AI 伺服器與筆電', marketCapB: 325, pe: 17.9, pb: 2.65, divYield: 2.42, peg: 0.78, beta: 1.45 },
-  '3711': { sectorZh: '科技', industryZh: '半導體封測', marketCapB: 710, pe: 20.4, pb: 2.35, divYield: 3.25, peg: 1.18, beta: 1.12 },
-  '2412': { sectorZh: '通訊服務', industryZh: '電信龍頭', marketCapB: 965, pe: 25.4, pb: 2.58, divYield: 3.88, peg: 3.2, beta: 0.25 },
-  '1216': { sectorZh: '必需消費', industryZh: '食品零售龍頭', marketCapB: 472, pe: 21.8, pb: 3.45, divYield: 3.65, peg: 1.95, beta: 0.45 },
-  '2357': { sectorZh: '科技', industryZh: '主機板與 AI PC', marketCapB: 458, pe: 14.2, pb: 1.82, divYield: 4.15, peg: 0.89, beta: 1.08 },
-  '3008': { sectorZh: '科技', industryZh: '光學鏡頭', marketCapB: 345, pe: 15.1, pb: 2.04, divYield: 3.28, peg: 1.02, beta: 0.98 },
-  '2379': { sectorZh: '科技', industryZh: '網通 IC 設計', marketCapB: 278, pe: 18.6, pb: 5.95, divYield: 4.12, peg: 1.08, beta: 1.05 },
-  '3034': { sectorZh: '科技', industryZh: '驅動 IC 設計', marketCapB: 312, pe: 14.8, pb: 4.42, divYield: 5.85, peg: 1.15, beta: 1.11 },
-  '2327': { sectorZh: '科技', industryZh: '被動元件', marketCapB: 280, pe: 13.6, pb: 1.92, divYield: 3.72, peg: 0.94, beta: 1.16 },
-  '0050': { sectorZh: 'ETF 指數', industryZh: '台股市值型 ETF', marketCapB: 430, pe: 19.2, pb: 2.6, divYield: 2.65, peg: null, beta: 1.0 },
-  '0056': { sectorZh: 'ETF 指數', industryZh: '高股息 ETF', marketCapB: 365, pe: 13.5, pb: 1.75, divYield: 8.6, peg: null, beta: 0.85 },
-  '00878': { sectorZh: 'ETF 指數', industryZh: '永續高股息 ETF', marketCapB: 385, pe: 13.8, pb: 1.68, divYield: 8.4, peg: null, beta: 0.78 },
-  '00919': { sectorZh: 'ETF 指數', industryZh: '精選高息 ETF', marketCapB: 310, pe: 12.1, pb: 1.55, divYield: 10.2, peg: null, beta: 0.88 },
-};
-
 function inferTwSector(code, nameZh) {
-  if (TW_FEATURED_META[code]) return TW_FEATURED_META[code];
+  if (TW_CORE_FUNDAMENTALS[code]) return TW_CORE_FUNDAMENTALS[code];
   if (code.startsWith('00')) return { sectorZh: 'ETF 指數', industryZh: '台股 ETF' };
   if (code.startsWith('28') || code.startsWith('58')) return { sectorZh: '金融', industryZh: '金融保險' };
   if (code.startsWith('26')) return { sectorZh: '航運', industryZh: '航運運輸' };
@@ -128,6 +67,50 @@ function parseNum(v) {
   if (v === null || v === undefined || v === '' || v === '-') return null;
   const n = Number(String(v).replace(/,/g, ''));
   return Number.isFinite(n) ? n : null;
+}
+
+function attachInsightsToRow(row) {
+  const insights = buildProInsights({
+    symbol: row.symbol,
+    sectorZh: row.sectorZh,
+    price: row.price,
+    pe: row.pe,
+    pb: row.pb,
+    peg: row.peg,
+    divYield: row.divYield,
+    beta: row.beta,
+    return1m: row.return1m,
+    return3m: row.return3m,
+    return1y: row.return1y,
+    technicalCode: row.technicalCode,
+  });
+
+  return {
+    ...row,
+    ps: insights.ps,
+    evEbitda: insights.evEbitda,
+    grossMargin: insights.grossMargin,
+    operatingMargin: insights.operatingMargin,
+    netMargin: insights.netMargin,
+    roe: insights.roe,
+    roa: insights.roa,
+    revGrowth: insights.revGrowth,
+    epsGrowth: insights.epsGrowth,
+    debtToEquity: insights.debtToEquity,
+    currentRatio: insights.currentRatio,
+    payoutRatio: insights.payoutRatio,
+    divStreakYears: insights.divStreakYears,
+    hasFullFundamentals: insights.hasFullFundamentals,
+    fairValue: insights.fairValue?.fairValue ?? null,
+    fairValueLow: insights.fairValue?.fairValueLow ?? null,
+    fairValueHigh: insights.fairValue?.fairValueHigh ?? null,
+    fairValueUpsidePct: insights.fairValue?.fairValueUpsidePct ?? null,
+    fairValueLabelZh: insights.fairValue?.fairValueLabelZh ?? '—',
+    healthScore: insights.health?.healthScore ?? null,
+    healthLabelZh: insights.health?.healthLabelZh ?? '—',
+    healthBreakdown: insights.health?.breakdown ?? null,
+    piotroskiScore: insights.piotroskiScore,
+  };
 }
 
 async function fetchTwseLiveScreenerRows() {
@@ -163,11 +146,9 @@ async function fetchTwseLiveScreenerRows() {
     const tradeValue = parseNum(r.TradeValue) ?? 0;
     const nameZh = String(r.Name || code).trim();
     const bw = bwMap.get(code) || {};
-    const feat = TW_FEATURED_META[code];
+    const feat = TW_CORE_FUNDAMENTALS[code];
     const inferred = inferTwSector(code, nameZh);
 
-    // Quick technical rating proxy for non-charted TWSE rows based on intraday momentum & range
-    const open = parseNum(r.OpeningPrice) ?? price;
     const high = parseNum(r.HighestPrice) ?? price;
     const low = parseNum(r.LowestPrice) ?? price;
     const rangePos = high > low ? (price - low) / (high - low) : 0.5;
@@ -188,42 +169,51 @@ async function fetchTwseLiveScreenerRows() {
     }
 
     const rsiProxy = Number(Math.max(18, Math.min(84, 50 + changePercent * 4.5)).toFixed(1));
-    // Estimate rough marketCapB (in TWD Billion) if not in featured table using tradeValue rank
-    const marketCapB = feat?.marketCapB ?? (tradeValue > 0 ? Number(Math.max(2, (tradeValue / 1e8) * 12).toFixed(1)) : null);
+    const marketCapB =
+      feat?.marketCapB ?? (tradeValue > 0 ? Number(Math.max(2, (tradeValue / 1e8) * 12).toFixed(1)) : null);
 
-    out.push({
-      symbol: `TW:${code}`,
-      code,
-      market: 'TW',
-      nameZh,
-      exchangeZh: code.startsWith('00') ? '台股 ETF' : '台灣證交所',
-      sectorZh: inferred.sectorZh,
-      industryZh: inferred.industryZh,
-      currency: 'TWD',
-      price,
-      change,
-      changePercent,
-      volume,
-      marketCapB,
-      pe: bw.pe ?? feat?.pe ?? null,
-      pb: bw.pb ?? feat?.pb ?? null,
-      divYield: bw.divYield ?? feat?.divYield ?? null,
-      peg: feat?.peg ?? null,
-      beta: feat?.beta ?? null,
-      return1m: null,
-      return3m: null,
-      distFrom52wHighPct: null,
-      rsi14: rsiProxy,
-      tdType: 'none',
-      tdCount: 0,
-      tdTagZh: '—',
-      bollPercentB: null,
-      bollPositionZh: '—',
-      technicalCode: techCode,
-      technicalLabelZh: techLabelZh,
-      dataSource: 'twse',
-      featuredRank: feat ? 1 : 0,
-    });
+    out.push(
+      attachInsightsToRow({
+        symbol: `TW:${code}`,
+        code,
+        market: 'TW',
+        nameZh,
+        exchangeZh: code.startsWith('00') ? '台股 ETF' : '台灣證交所',
+        sectorZh: inferred.sectorZh,
+        industryZh: inferred.industryZh,
+        currency: 'TWD',
+        price,
+        change,
+        changePercent,
+        volume,
+        marketCapB,
+        pe: bw.pe ?? feat?.pe ?? null,
+        pb: bw.pb ?? feat?.pb ?? null,
+        divYield: bw.divYield ?? feat?.divYield ?? null,
+        peg: feat?.peg ?? null,
+        beta: feat?.beta ?? null,
+        return1w: null,
+        return1m: null,
+        return3m: null,
+        returnYtd: null,
+        return1y: null,
+        distFrom52wHighPct: null,
+        distFrom52wLowPct: null,
+        rsi14: rsiProxy,
+        tdType: 'none',
+        tdCount: 0,
+        tdTagZh: '—',
+        bollPercentB: null,
+        bollPositionZh: '—',
+        nxBlueAboveYellow: null,
+        nxActionZh: '—',
+        supertrendBull: null,
+        technicalCode: techCode,
+        technicalLabelZh: techLabelZh,
+        dataSource: 'twse',
+        featuredRank: feat ? 1 : 0,
+      })
+    );
   }
 
   return out;
@@ -250,30 +240,75 @@ function calcReturnPct(candles, tradingDaysAgo) {
   return Number((((latest - past) / past) * 100).toFixed(2));
 }
 
+function calcYtdReturnPct(candles) {
+  if (!candles || candles.length < 2) return null;
+  const latest = candles[candles.length - 1];
+  const latestYear = String(latest.time).slice(0, 4);
+  if (!/^\d{4}$/.test(latestYear)) return null;
+  const firstOfYear = candles.find((c) => String(c.time).startsWith(latestYear));
+  if (!firstOfYear || !firstOfYear.close) return null;
+  return Number((((latest.close - firstOfYear.close) / firstOfYear.close) * 100).toFixed(2));
+}
+
 function extractRsi(technical) {
   const row = technical?.oscillators?.find((o) => o.nameZh.includes('RSI'));
   return row ? row.value : null;
+}
+
+function buildChartEnrichedFields(detail) {
+  const candles = detail.candles || [];
+  const price = detail.quote.price;
+  const high52 =
+    detail.quote.fiftyTwoWeekHigh ||
+    (candles.length ? Math.max(...candles.map((c) => c.high)) : price);
+  const low52 =
+    detail.quote.fiftyTwoWeekLow ||
+    (candles.length ? Math.min(...candles.map((c) => c.low)) : price);
+
+  const distFrom52wHighPct =
+    high52 > 0 ? Number((((price - high52) / high52) * 100).toFixed(2)) : null;
+  const distFrom52wLowPct =
+    low52 > 0 ? Number((((price - low52) / low52) * 100).toFixed(2)) : null;
+
+  const td = detail.technical?.tdSequential?.summary;
+  const boll = detail.technical?.bollinger?.summary;
+  const nx = detail.technical?.nxRibbon?.summary;
+  const st = detail.technical?.supertrend?.summary;
+
+  return {
+    return1w: calcReturnPct(candles, 5),
+    return1m: calcReturnPct(candles, 21),
+    return3m: calcReturnPct(candles, 63),
+    returnYtd: calcYtdReturnPct(candles),
+    return1y: candles.length >= 200 ? calcReturnPct(candles, candles.length - 1) : null,
+    distFrom52wHighPct,
+    distFrom52wLowPct,
+    rsi14: extractRsi(detail.technical),
+    tdType: td?.currentType || 'none',
+    tdCount: td?.currentCount || 0,
+    tdTagZh: td?.shortTagZh || '—',
+    bollPercentB: boll ? Number((boll.percentB * 100).toFixed(1)) : null,
+    bollPositionZh: boll?.actionZh || '—',
+    nxBlueAboveYellow: nx ? Boolean(nx.blueAboveYellow) : null,
+    nxActionZh: nx?.actionZh || '—',
+    supertrendBull: st ? st.direction === 1 : null,
+    technicalCode: detail.technical.overall.code,
+    technicalLabelZh: detail.technical.overall.labelZh,
+  };
 }
 
 export async function getScreenerUniverse() {
   const cached = getCached('screener:universe');
   if (cached) return cached;
 
-  // 1. Fetch all live TWSE rows in parallel with US screener universe charts
+  // 1. Fetch all live TWSE rows in parallel with US screener universe (1y for full YTD/1Y/NX/Vegas)
   const [twseLiveRows, usEnriched] = await Promise.all([
     fetchTwseLiveScreenerRows(),
-    runPool(US_SCREENER_UNIVERSE, 8, async (u) => {
-      const detail = await getInstrumentDetail(u.symbol, '6m');
-      const candles = detail.candles || [];
-      const high52 =
-        detail.quote.fiftyTwoWeekHigh ||
-        (candles.length ? Math.max(...candles.map((c) => c.high)) : detail.quote.price);
-      const distFrom52wHighPct =
-        high52 > 0 ? Number((((detail.quote.price - high52) / high52) * 100).toFixed(2)) : null;
-      const td = detail.technical?.tdSequential?.summary;
-      const boll = detail.technical?.bollinger?.summary;
+    runPool(US_CORE_FUNDAMENTALS, 8, async (u) => {
+      const detail = await getInstrumentDetail(u.symbol, '1y');
+      const chartFields = buildChartEnrichedFields(detail);
 
-      return {
+      return attachInsightsToRow({
         symbol: u.symbol,
         code: u.symbol.replace(/^US:/, ''),
         market: 'US',
@@ -292,37 +327,20 @@ export async function getScreenerUniverse() {
         divYield: u.divYield,
         peg: u.peg,
         beta: u.beta,
-        return1m: calcReturnPct(candles, 21),
-        return3m: calcReturnPct(candles, 63),
-        distFrom52wHighPct,
-        rsi14: extractRsi(detail.technical),
-        tdType: td?.currentType || 'none',
-        tdCount: td?.currentCount || 0,
-        tdTagZh: td?.shortTagZh || '—',
-        bollPercentB: boll ? Number((boll.percentB * 100).toFixed(1)) : null,
-        bollPositionZh: boll?.actionZh || '—',
-        technicalCode: detail.technical.overall.code,
-        technicalLabelZh: detail.technical.overall.labelZh,
+        ...chartFields,
         dataSource: detail.quote.dataSource,
         featuredRank: 1,
-      };
+      });
     }),
   ]);
 
-  // 2. Enrich featured TW catalog stocks with real 1M/3M return, RSI, TD9, Bollinger & technical rating
+  // 2. Enrich featured TW catalog stocks with real 1y returns, RSI, TD9, Bollinger, NX & technical rating
   const twCatalog = INSTRUMENT_CATALOG.filter((i) => i.market === 'TW' && i.category !== 'index');
   const twFeaturedEnriched = await runPool(twCatalog, 6, async (item) => {
-    const detail = await getInstrumentDetail(item.symbol, '6m');
+    const detail = await getInstrumentDetail(item.symbol, '1y');
     const code = item.symbol.replace(/^TW:/, '');
-    const feat = TW_FEATURED_META[code] || inferTwSector(code, item.nameZh);
-    const candles = detail.candles || [];
-    const high52 =
-      detail.quote.fiftyTwoWeekHigh ||
-      (candles.length ? Math.max(...candles.map((c) => c.high)) : detail.quote.price);
-    const distFrom52wHighPct =
-      high52 > 0 ? Number((((detail.quote.price - high52) / high52) * 100).toFixed(2)) : null;
-    const td = detail.technical?.tdSequential?.summary;
-    const boll = detail.technical?.bollinger?.summary;
+    const feat = TW_CORE_FUNDAMENTALS[code] || inferTwSector(code, item.nameZh);
+    const chartFields = buildChartEnrichedFields(detail);
 
     return {
       symbol: item.symbol,
@@ -343,38 +361,30 @@ export async function getScreenerUniverse() {
       divYield: feat.divYield ?? null,
       peg: feat.peg ?? null,
       beta: feat.beta ?? null,
-      return1m: calcReturnPct(candles, 21),
-      return3m: calcReturnPct(candles, 63),
-      distFrom52wHighPct,
-      rsi14: extractRsi(detail.technical),
-      tdType: td?.currentType || 'none',
-      tdCount: td?.currentCount || 0,
-      tdTagZh: td?.shortTagZh || '—',
-      bollPercentB: boll ? Number((boll.percentB * 100).toFixed(1)) : null,
-      bollPositionZh: boll?.actionZh || '—',
-      technicalCode: detail.technical.overall.code,
-      technicalLabelZh: detail.technical.overall.labelZh,
+      ...chartFields,
       dataSource: detail.quote.dataSource,
       featuredRank: 2,
     };
   });
 
-  // Merge TWSE live fundamentals (PE / PB / Yield) into featured TW rows + append remaining TWSE stocks
+  // Merge TWSE live fundamentals (PE / PB / Yield) into featured TW rows and recompute Pro Insights
   const twMap = new Map();
   for (const row of twseLiveRows) {
     twMap.set(row.symbol, row);
   }
   for (const featRow of twFeaturedEnriched) {
     const live = twMap.get(featRow.symbol);
-    twMap.set(featRow.symbol, {
-      ...featRow,
-      pe: live?.pe ?? featRow.pe,
-      pb: live?.pb ?? featRow.pb,
-      divYield: live?.divYield ?? featRow.divYield,
-    });
+    twMap.set(
+      featRow.symbol,
+      attachInsightsToRow({
+        ...featRow,
+        pe: live?.pe ?? featRow.pe,
+        pb: live?.pb ?? featRow.pb,
+        divYield: live?.divYield ?? featRow.divYield,
+      })
+    );
   }
 
-  // Sort TW rows: featured leaders first, then by trade volume descending, keeping up to 350 liquid TW stocks + all US
   const twSorted = [...twMap.values()]
     .sort((a, b) => {
       if (b.featuredRank !== a.featuredRank) return b.featuredRank - a.featuredRank;
@@ -384,6 +394,7 @@ export async function getScreenerUniverse() {
 
   const allRows = [...twSorted, ...usEnriched];
   const sectors = [...new Set(allRows.map((r) => r.sectorZh).filter(Boolean))].sort();
+  const exchanges = [...new Set(allRows.map((r) => r.exchangeZh).filter(Boolean))].sort();
 
   const payload = {
     updatedAt: new Date().toISOString(),
@@ -391,6 +402,7 @@ export async function getScreenerUniverse() {
     twCount: twSorted.length,
     usCount: usEnriched.length,
     sectors,
+    exchanges,
     rows: allRows,
   };
 

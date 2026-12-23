@@ -129,7 +129,7 @@ export default function App() {
 
   useEffect(() => {
     loadMarkets();
-    const interval = setInterval(loadMarkets, 90000);
+    const interval = setInterval(loadMarkets, 30000);
     return () => clearInterval(interval);
   }, []);
 

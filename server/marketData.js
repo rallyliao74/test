@@ -1,4 +1,5 @@
 import { INSTRUMENT_CATALOG, resolveInstrumentMeta } from './catalog.js';
+import { buildProInsights } from './fundamentals.js';
 import { computeTechnicalSummary } from './technical.js';
 
 const QUOTE_TTL_MS = 60 * 1000;
@@ -506,6 +507,23 @@ export async function getInstrumentDetail(canonicalSymbol, rangeKey = '1y') {
   const technical = computeTechnicalSummary(fetched.candles);
   const sparkline = fetched.candles.slice(-24).map((c) => c.close);
 
+  const calcCandleRet = (days) => {
+    if (cfg.intraday || fetched.candles.length <= days) return null;
+    const latest = fetched.candles[fetched.candles.length - 1].close;
+    const past = fetched.candles[fetched.candles.length - 1 - days].close;
+    return past ? Number((((latest - past) / past) * 100).toFixed(2)) : null;
+  };
+
+  const proInsights = buildProInsights({
+    symbol: info.symbol,
+    sectorZh: info.category === 'etf' ? 'ETF 指數' : undefined,
+    price: fetched.meta.price,
+    return1m: calcCandleRet(21),
+    return3m: calcCandleRet(63),
+    return1y: !cfg.intraday && fetched.candles.length >= 200 ? calcCandleRet(fetched.candles.length - 1) : null,
+    technicalCode: technical.overall.code,
+  });
+
   const payload = {
     ...info,
     nameZh:
@@ -530,6 +548,7 @@ export async function getInstrumentDetail(canonicalSymbol, rangeKey = '1y') {
     },
     sparkline,
     technical,
+    proInsights,
     candles: fetched.candles,
     ...(cfg.live30s
       ? {
@@ -545,10 +564,10 @@ export async function getInstrumentDetail(canonicalSymbol, rangeKey = '1y') {
     cfg.live30s
       ? LIVE_30S_TTL_MS
       : cfg.intraday
-        ? INTRADAY_TTL_MS
+        ? 12 * 1000
         : rangeKey === '6m'
-          ? QUOTE_TTL_MS
-          : CHART_TTL_MS
+          ? 20 * 1000
+          : 25 * 1000
   );
 }
 

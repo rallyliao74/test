@@ -3,6 +3,9 @@ import {
   BellPlus,
   Download,
   FileText,
+  RefreshCw,
+  Scale,
+  ShieldCheck,
   Star,
   Trash2,
   X,
@@ -30,6 +33,8 @@ import {
 import { loadChartPreferences, saveChartPreferences } from '../lib/chartPrefs';
 import { CandleChart } from './CandleChart';
 import { TechnicalSummaryPanel } from './TechnicalSummaryPanel';
+
+const INTRADAY_KEYS = new Set(['30s', '1min', '2min', '3min', '5m', '10m', '15m', '30m', '1h']);
 
 interface InstrumentDetailModalProps {
   symbol: string;
@@ -72,6 +77,9 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
   const [detail, setDetail] = useState<InstrumentDetail | null>(null);
   const [rangeKey, setRangeKey] = useState<string>(() => loadChartPreferences().rangeKey);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [manualTick, setManualTick] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'overview' | 'technical' | 'history' | 'notes'>(
     'overview'
@@ -89,6 +97,9 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
   const [noteSentiment, setNoteSentiment] = useState<'bullish' | 'neutral' | 'bearish'>('bullish');
   const [savingNote, setSavingNote] = useState(false);
 
+  const pollIntervalMs =
+    rangeKey === '30s' ? 5000 : INTRADAY_KEYS.has(rangeKey) ? 15000 : 30000;
+
   const handleRangeChange = (next: string) => {
     setRangeKey(next);
     saveChartPreferences({ rangeKey: next });
@@ -101,6 +112,8 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
       if (!silent) {
         setLoading(true);
         setError(null);
+      } else {
+        setRefreshing(true);
       }
       try {
         const res = await fetch(`/api/instruments/${encodeURIComponent(symbol)}?range=${rangeKey}`);
@@ -115,22 +128,25 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
           setError(err instanceof Error ? err.message : '載入失敗');
         }
       } finally {
-        if (!cancelled && !silent) {
-          setLoading(false);
+        if (!cancelled) {
+          if (!silent) setLoading(false);
+          setRefreshing(false);
         }
       }
     };
 
-    loadDetail(false);
+    loadDetail(manualTick > 0);
 
-    // 30 秒模式：背景每 5 秒靜默拉取最新即時價以即時累積 30 秒 K 棒
-    const pollTimer = rangeKey === '30s' ? window.setInterval(() => loadDetail(true), 5000) : null;
+    // 盤中全自動即時更新：30s 每 5 秒、分 K 每 15 秒、日／週線每 30 秒（背景靜默更新不重設縮放）
+    const pollTimer = autoRefresh
+      ? window.setInterval(() => loadDetail(true), pollIntervalMs)
+      : null;
 
     return () => {
       cancelled = true;
       if (pollTimer !== null) window.clearInterval(pollTimer);
     };
-  }, [symbol, rangeKey]);
+  }, [symbol, rangeKey, autoRefresh, pollIntervalMs, manualTick]);
 
   const symbolNotes = notes.filter((n) => n.symbol === symbol);
   const symbolAlerts = alerts.filter((a) => a.symbol === symbol);
@@ -278,8 +294,33 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
                       {formatSigned(detail.quote.change)} ({formatSigned(detail.quote.changePercent)}%)
                     </span>
                   </div>
-                  <div className="text-xs text-slate-400 mt-1.5 flex items-center gap-3">
-                    <span>更新時間：{formatTaipeiTime(detail.quote.updatedAt)} (台北時間)</span>
+                  <div className="text-xs text-slate-400 mt-1.5 flex flex-wrap items-center gap-2.5">
+                    <span>更新：{formatTaipeiTime(detail.quote.updatedAt)}</span>
+                    <button
+                      onClick={() => setAutoRefresh((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-medium transition-colors ${
+                        autoRefresh
+                          ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                          : 'border-slate-700 bg-slate-900 text-slate-400'
+                      }`}
+                      title="點擊切換自動更新開關"
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          autoRefresh ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+                        }`}
+                      />
+                      {autoRefresh ? `自動更新 ${pollIntervalMs / 1000}s` : '已暫停自動更新'}
+                    </button>
+                    <button
+                      onClick={() => setManualTick((n) => n + 1)}
+                      disabled={refreshing}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-700 bg-slate-900 text-slate-300 hover:text-white hover:border-slate-500 text-[11px]"
+                      title="立即刷新最新即時報價"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${refreshing ? 'animate-spin text-amber-400' : ''}`} />
+                      刷新
+                    </button>
                     <span
                       className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${getRatingBadgeClass(
                         detail.technical.overall.code,
@@ -366,6 +407,160 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
                     loading={loading}
                     intradayNoteZh={detail.intradayNoteZh}
                   />
+
+                  {/* Pro Insights: Fair Value Range + 5D Financial Health + Piotroski F-Score */}
+                  {detail.proInsights &&
+                    (detail.proInsights.fairValue || detail.proInsights.health) && (
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 text-xs">
+                        {/* Fair Value Multi-Model Card */}
+                        {detail.proInsights.fairValue && (
+                          <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-4 space-y-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <div className="text-sm font-bold text-white flex items-center gap-1.5">
+                                  <Scale className="w-4 h-4 text-amber-400" />
+                                  公允價值估值區間 (Fair Value)
+                                </div>
+                                <div className="text-[11px] text-slate-400 mt-0.5">
+                                  綜合 {detail.proInsights.fairValue.fairValueModelCount}{' '}
+                                  項估值模型推算 · 不確定度：
+                                  <span className="text-slate-200">
+                                    {detail.proInsights.fairValue.fairValueUncertaintyZh}
+                                  </span>
+                                </div>
+                              </div>
+                              <span
+                                className={`px-2.5 py-1 rounded-lg border font-bold whitespace-nowrap ${
+                                  detail.proInsights.fairValue.fairValueUpsidePct >= 5
+                                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                                    : detail.proInsights.fairValue.fairValueUpsidePct <= -5
+                                      ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                                      : 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                                }`}
+                              >
+                                {detail.proInsights.fairValue.fairValueLabelZh}{' '}
+                                {formatSigned(detail.proInsights.fairValue.fairValueUpsidePct)}%
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-2 font-mono tabular-nums">
+                              <div className="bg-slate-900/80 border border-slate-800 rounded-lg p-2">
+                                <div className="text-[10px] font-sans text-slate-400">保守估值下緣</div>
+                                <div className="text-slate-200 font-semibold mt-0.5">
+                                  {formatRawNumber(detail.proInsights.fairValue.fairValueLow)}
+                                </div>
+                              </div>
+                              <div className="bg-slate-900/80 border border-amber-500/35 rounded-lg p-2">
+                                <div className="text-[10px] font-sans text-amber-300">模型均值公允價</div>
+                                <div className="text-amber-200 font-bold mt-0.5">
+                                  {formatRawNumber(detail.proInsights.fairValue.fairValue)}
+                                </div>
+                              </div>
+                              <div className="bg-slate-900/80 border border-slate-800 rounded-lg p-2">
+                                <div className="text-[10px] font-sans text-slate-400">樂觀估值上緣</div>
+                                <div className="text-slate-200 font-semibold mt-0.5">
+                                  {formatRawNumber(detail.proInsights.fairValue.fairValueHigh)}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap gap-1.5 text-[11px]">
+                              {detail.proInsights.fairValue.models.map((m) => (
+                                <span
+                                  key={m.nameZh}
+                                  className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300 font-mono"
+                                >
+                                  <span className="font-sans text-slate-400 mr-1">{m.nameZh}:</span>
+                                  {formatRawNumber(m.value)}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* 5D Financial Health + Piotroski F-Score Card */}
+                        {detail.proInsights.health && (
+                          <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-4 space-y-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <div className="text-sm font-bold text-white flex items-center gap-1.5">
+                                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                                  財務健康 5 維度體檢
+                                </div>
+                                <div className="text-[11px] text-slate-400 mt-0.5">
+                                  拆解獲利、估值、成長、償債與動能，快速排查價值陷阱
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {detail.proInsights.piotroskiScore !== null && (
+                                  <span className="px-2 py-1 rounded-lg border border-sky-500/40 bg-sky-500/15 text-sky-200 font-mono font-bold">
+                                    F-Score {detail.proInsights.piotroskiScore}/9
+                                  </span>
+                                )}
+                                <span
+                                  className={`px-2.5 py-1 rounded-lg border font-bold font-mono ${
+                                    detail.proInsights.health.healthScore >= 4
+                                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                                      : detail.proInsights.health.healthScore >= 3.2
+                                        ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
+                                        : detail.proInsights.health.healthScore >= 2.4
+                                          ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                                          : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                                  }`}
+                                >
+                                  {detail.proInsights.health.healthScore.toFixed(1)}/5{' '}
+                                  {detail.proInsights.health.healthLabelZh}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-5 gap-1.5 text-center">
+                              {[
+                                { label: '獲利', val: detail.proInsights.health.breakdown.profitability },
+                                { label: '估值', val: detail.proInsights.health.breakdown.value },
+                                { label: '成長', val: detail.proInsights.health.breakdown.growth },
+                                { label: '現金/償債', val: detail.proInsights.health.breakdown.cashflow },
+                                { label: '動能', val: detail.proInsights.health.breakdown.momentum },
+                              ].map((d) => {
+                                const pct = d.val ? Math.min(100, (d.val / 5) * 100) : 0;
+                                const barColor =
+                                  !d.val
+                                    ? 'bg-slate-700'
+                                    : d.val >= 4
+                                      ? 'bg-emerald-400'
+                                      : d.val >= 3
+                                        ? 'bg-sky-400'
+                                        : d.val >= 2.2
+                                          ? 'bg-amber-400'
+                                          : 'bg-rose-400';
+                                return (
+                                  <div
+                                    key={d.label}
+                                    className="bg-slate-900/80 border border-slate-800 rounded-lg p-2 space-y-1"
+                                  >
+                                    <div className="text-[10px] text-slate-400 truncate">{d.label}</div>
+                                    <div className="font-mono font-bold text-slate-100">
+                                      {d.val !== null ? d.val.toFixed(1) : '—'}
+                                    </div>
+                                    <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                                      <div
+                                        className={`h-full rounded-full ${barColor}`}
+                                        style={{ width: `${pct}%` }}
+                                      />
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            <div className="text-[11px] text-slate-300 bg-slate-900/70 border border-slate-800/80 rounded-lg px-3 py-2">
+                              {detail.proInsights.health.diagnosticZh}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
                     <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-4">
                       <div className="text-slate-400 mb-1">神奇九轉 (TD9)</div>
@@ -393,14 +588,20 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
                       )}
                     </div>
                     <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-4">
-                      <div className="text-slate-400 mb-1">均線與震盪指標</div>
-                      <div className="text-base font-bold text-slate-100">
-                        {detail.technical.movingAveragesSummary.labelZh} /{' '}
-                        {detail.technical.oscillatorsSummary.labelZh}
-                      </div>
-                      <div className="text-slate-400 mt-1">
-                        總買進 {detail.technical.overall.buy} · 總賣出 {detail.technical.overall.sell}
-                      </div>
+                      <div className="text-slate-400 mb-1">NX 黃藍梯子</div>
+                      {detail.technical.nxRibbon?.summary ? (
+                        <>
+                          <div className="text-base font-bold text-sky-300">
+                            {detail.technical.nxRibbon.summary.actionZh}
+                          </div>
+                          <div className="text-slate-400 mt-1 font-mono">
+                            藍 {formatRawNumber(detail.technical.nxRibbon.summary.a)} / 黃{' '}
+                            {formatRawNumber(detail.technical.nxRibbon.summary.a1)}
+                          </div>
+                        </>
+                      ) : (
+                        <div className="text-slate-500">資料不足</div>
+                      )}
                     </div>
                     <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-4">
                       <div className="text-slate-400 mb-1">關鍵樞軸參考 (Classic)</div>

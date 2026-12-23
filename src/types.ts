@@ -264,9 +264,68 @@ export interface TechnicalSummary {
   nxRibbon?: NxRibbonData;
 }
 
+export interface FairValueModelPoint {
+  nameZh: string;
+  value: number;
+}
+
+export interface FairValueEstimate {
+  fairValue: number;
+  fairValueLow: number;
+  fairValueHigh: number;
+  fairValueUpsidePct: number;
+  fairValueLabelZh: string;
+  fairValueUncertaintyZh: string;
+  fairValueModelCount: number;
+  models: FairValueModelPoint[];
+}
+
+export interface HealthBreakdown {
+  profitability: number | null;
+  value: number | null;
+  growth: number | null;
+  cashflow: number | null;
+  momentum: number | null;
+}
+
+export interface FinancialHealthSummary {
+  healthScore: number;
+  healthLabelZh: string;
+  diagnosticZh: string;
+  breakdown: HealthBreakdown;
+}
+
+export interface ProInsights {
+  sectorZh: string;
+  pe: number | null;
+  pb: number | null;
+  peg: number | null;
+  divYield: number | null;
+  beta: number | null;
+  ps: number | null;
+  evEbitda: number | null;
+  grossMargin: number | null;
+  operatingMargin: number | null;
+  netMargin: number | null;
+  roe: number | null;
+  roa: number | null;
+  revGrowth: number | null;
+  epsGrowth: number | null;
+  debtToEquity: number | null;
+  currentRatio: number | null;
+  payoutRatio: number | null;
+  divStreakYears: number | null;
+  hasFullFundamentals: boolean;
+  isEtf: boolean;
+  fairValue: FairValueEstimate | null;
+  health: FinancialHealthSummary | null;
+  piotroskiScore: number | null;
+}
+
 export interface InstrumentDetail extends InstrumentOverview {
   candles: CandlePoint[];
   technical: TechnicalSummary;
+  proInsights?: ProInsights;
   intradayNoteZh?: string;
 }
 
@@ -354,15 +413,45 @@ export interface ScreenerRow {
   divYield: number | null;
   peg: number | null;
   beta: number | null;
+  ps?: number | null;
+  evEbitda?: number | null;
+  grossMargin?: number | null;
+  operatingMargin?: number | null;
+  netMargin?: number | null;
+  roe?: number | null;
+  roa?: number | null;
+  revGrowth?: number | null;
+  epsGrowth?: number | null;
+  debtToEquity?: number | null;
+  currentRatio?: number | null;
+  payoutRatio?: number | null;
+  divStreakYears?: number | null;
+  hasFullFundamentals?: boolean;
+  fairValue?: number | null;
+  fairValueLow?: number | null;
+  fairValueHigh?: number | null;
+  fairValueUpsidePct?: number | null;
+  fairValueLabelZh?: string;
+  healthScore?: number | null;
+  healthLabelZh?: string;
+  healthBreakdown?: HealthBreakdown | null;
+  piotroskiScore?: number | null;
+  return1w?: number | null;
   return1m: number | null;
   return3m: number | null;
+  returnYtd?: number | null;
+  return1y?: number | null;
   distFrom52wHighPct: number | null;
+  distFrom52wLowPct?: number | null;
   rsi14: number | null;
   tdType?: 'up' | 'down' | 'none';
   tdCount?: number;
   tdTagZh?: string;
   bollPercentB?: number | null;
   bollPositionZh?: string;
+  nxBlueAboveYellow?: boolean | null;
+  nxActionZh?: string;
+  supertrendBull?: boolean | null;
   technicalCode: 'strong_buy' | 'buy' | 'neutral' | 'sell' | 'strong_sell';
   technicalLabelZh: string;
   dataSource: string;

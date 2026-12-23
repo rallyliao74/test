@@ -29,6 +29,11 @@ private financial portal in this project.
    5/10/20/50/100/200), standard oscillators (RSI, MACD, STOCH, ADX, CCI,
    Williams %R), and Pivot Points (Classic/Fibonacci/Camarilla) on the backend
    to generate a 5-level rating (`Strong Buy` .. `Strong Sell`).
+6. **Pro Investor 5-Step Workflow**: Pair an 11-category multi-factor Stock
+   Screener (with custom Min/Max inputs, 9 result view tabs, applied filter
+   chips, and master preset strategies) with Fair Value range estimation,
+   5-dimension Financial Health scoring (1–5), Piotroski F-Score (0–9), and
+   side-by-side Peer Comparison.
 
 ## Recommended Data Sources (Private / Low-Cost)
 
@@ -48,3 +53,6 @@ private financial portal in this project.
 For full Investing.com module anatomy, UI layout breakdown, architecture
 diagram, and phased MVP roadmap, read
 [investing-com-research.md](./references/investing-com-research.md).
+For Investing.com professional investor workflows, Fair Value & Financial Health
+scoring models, and the 11-category Stock Screener parity matrix, read
+[pro-workflows-and-screener-parity.md](./references/pro-workflows-and-screener-parity.md).

@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { FolderPlus, Plus, Star, Tag, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { FolderPlus, Plus, Search, Star, Tag, Trash2 } from 'lucide-react';
 import type { InstrumentOverview, WatchlistItem } from '../types';
 import {
   formatRawNumber,
@@ -18,6 +18,13 @@ export const DEFAULT_WATCHLIST_GROUPS = [
   '波段觀察',
   '長期追蹤',
 ];
+
+interface SearchCandidate {
+  symbol: string;
+  market: string;
+  nameZh: string;
+  exchangeZh: string;
+}
 
 interface WatchlistViewProps {
   watchlists: WatchlistItem[];
@@ -52,8 +59,13 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
   const [marketTab, setMarketTab] = useState<'ALL' | 'TW' | 'US' | 'OTHER'>('ALL');
   const [groupFilter, setGroupFilter] = useState<string>('ALL');
 
-  // Quick Add Bar
+  // Quick Add Bar（支援公司名稱與代碼聯想搜尋）
   const [quickCode, setQuickCode] = useState('');
+  const [selectedCandidate, setSelectedCandidate] = useState<SearchCandidate | null>(null);
+  const [suggestions, setSuggestions] = useState<SearchCandidate[]>([]);
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const [searchingSuggest, setSearchingSuggest] = useState(false);
+  const [quickError, setQuickError] = useState<string | null>(null);
   const [quickGroup, setQuickGroup] = useState('核心持股');
   const [customGroupInput, setCustomGroupInput] = useState('');
   const [adding, setAdding] = useState(false);
@@ -61,6 +73,34 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
   // Editing custom group inline
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editingGroupValue, setEditingGroupValue] = useState('');
+
+  useEffect(() => {
+    const q = quickCode.trim();
+    if (!q) {
+      setSuggestions([]);
+      setSearchingSuggest(false);
+      return;
+    }
+    let cancelled = false;
+    setSearchingSuggest(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/markets/search?q=${encodeURIComponent(q)}`);
+        if (!cancelled && res.ok) {
+          const data = await res.json();
+          setSuggestions(data.results || []);
+        }
+      } catch {
+        if (!cancelled) setSuggestions([]);
+      } finally {
+        if (!cancelled) setSearchingSuggest(false);
+      }
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [quickCode]);
 
   const allGroups = useMemo(() => {
     const set = new Set<string>(DEFAULT_WATCHLIST_GROUPS);
@@ -96,40 +136,83 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
     });
   }, [watchlists, marketTab, groupFilter]);
 
-  const handleQuickAdd = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const raw = quickCode.trim().toUpperCase();
-    if (!raw) return;
-
-    let symbol = raw;
-    let market = 'US';
-    if (raw.startsWith('TW:')) {
-      symbol = raw;
-      market = 'TW';
-    } else if (raw.startsWith('US:')) {
-      symbol = raw;
-      market = 'US';
-    } else if (/^\d{4,6}[A-Z]?$/.test(raw)) {
-      symbol = `TW:${raw}`;
-      market = 'TW';
-    } else {
-      symbol = `US:${raw}`;
-      market = 'US';
-    }
-
-    const existingMeta = quoteMap.get(symbol);
+  const submitCandidate = async (candidate: SearchCandidate) => {
     const finalGroup = (customGroupInput.trim() || quickGroup).slice(0, 40);
-
+    setQuickError(null);
     setAdding(true);
     try {
       await onAddWatchlist({
-        symbol,
-        market,
-        nameZh: existingMeta?.nameZh || (market === 'TW' ? `台股 ${symbol.slice(3)}` : symbol.slice(3)),
+        symbol: candidate.symbol,
+        market: candidate.market,
+        nameZh: candidate.nameZh || getDisplayCode(candidate.symbol),
         group: finalGroup,
       });
       setQuickCode('');
+      setSelectedCandidate(null);
+      setSuggestions([]);
+      setSuggestOpen(false);
       setCustomGroupInput('');
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  const handleQuickAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setQuickError(null);
+    const trimmed = quickCode.trim();
+    if (!trimmed) return;
+
+    // 1. 若使用者已點選聯想清單標的，直接採用
+    if (selectedCandidate) {
+      await submitCandidate(selectedCandidate);
+      return;
+    }
+
+    // 2. 優先以目前建議清單或即時查詢後端搜尋 API 解析中文公司名／代碼
+    setAdding(true);
+    try {
+      let picked: SearchCandidate | null = suggestions[0] || null;
+      if (!picked) {
+        const res = await fetch(`/api/markets/search?q=${encodeURIComponent(trimmed)}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.results) && data.results.length > 0) {
+            picked = data.results[0];
+          }
+        }
+      }
+
+      if (picked && /^[A-Z]+:[A-Z0-9._^-]+$/.test(picked.symbol)) {
+        await submitCandidate(picked);
+        return;
+      }
+
+      // 3. 若輸入的是標準純英文／數字代碼，直接構造 canonical symbol
+      const raw = trimmed.toUpperCase();
+      let symbol = '';
+      let market = 'US';
+      if (/^(TW|US|FX):[A-Z0-9._^-]+$/.test(raw)) {
+        symbol = raw;
+        market = raw.split(':')[0];
+      } else if (/^\d{4,6}[A-Z]?$/.test(raw)) {
+        symbol = `TW:${raw}`;
+        market = 'TW';
+      } else if (/^[A-Z][A-Z0-9.-]{0,9}$/.test(raw)) {
+        symbol = `US:${raw}`;
+        market = 'US';
+      } else {
+        setQuickError(`找不到符合「${trimmed}」的台美股公司，請確認公司名稱或直接輸入股票代碼（如 2330、NVDA）。`);
+        return;
+      }
+
+      const existingMeta = quoteMap.get(symbol);
+      await submitCandidate({
+        symbol,
+        market,
+        nameZh: existingMeta?.nameZh || (market === 'TW' ? `台股 ${symbol.slice(3)}` : symbol.slice(3)),
+        exchangeZh: market === 'TW' ? '台股' : '美股',
+      });
     } finally {
       setAdding(false);
     }
@@ -145,25 +228,68 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
     <div className="space-y-4">
       {/* Quick Add + Create Group Bar */}
       <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4">
-        <div className="flex items-center justify-between mb-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
           <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
             <FolderPlus className="w-4 h-4 text-amber-400" />
             快速加入自選股並指定分類
           </h3>
           {!isSignedIn && (
-            <span className="text-xs text-amber-300/90">加入時將自動開啟 Google 登入並同步清單</span>
+            <span className="text-xs text-amber-300/90">
+              未登入也可直接加入（自動暫存本機；登入 Google 後自動雲端同步）
+            </span>
           )}
         </div>
         <form onSubmit={handleQuickAdd} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
-          <input
-            type="text"
-            required
-            maxLength={24}
-            placeholder="輸入台股或美股代碼（如 2330、0050、NVDA）"
-            value={quickCode}
-            onChange={(e) => setQuickCode(e.target.value)}
-            className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 font-mono text-slate-100"
-          />
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              required
+              maxLength={40}
+              placeholder="輸入公司名稱或代碼（如 南亞科、2330、輝達）"
+              value={quickCode}
+              onFocus={() => setSuggestOpen(true)}
+              onBlur={() => setTimeout(() => setSuggestOpen(false), 220)}
+              onChange={(e) => {
+                setQuickCode(e.target.value);
+                setSelectedCandidate(null);
+                setQuickError(null);
+                setSuggestOpen(true);
+              }}
+              className="w-full bg-slate-950 border border-slate-700 focus:border-amber-400 rounded-lg pl-8 pr-3 py-2 text-slate-100 focus:outline-none"
+            />
+            {suggestOpen && quickCode.trim() && (
+              <div className="absolute left-0 right-0 mt-1 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl overflow-hidden z-40 max-h-64 overflow-y-auto">
+                {searchingSuggest && suggestions.length === 0 ? (
+                  <div className="px-3 py-2.5 text-slate-400 text-xs">搜尋公司中…</div>
+                ) : suggestions.length === 0 ? (
+                  <div className="px-3 py-2.5 text-slate-400 text-xs">
+                    找不到「{quickCode.trim()}」，請試著輸入簡稱或代碼
+                  </div>
+                ) : (
+                  suggestions.slice(0, 8).map((cand) => (
+                    <button
+                      key={cand.symbol}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => submitCandidate(cand)}
+                      className="w-full px-3 py-2 text-left hover:bg-slate-800 flex items-center justify-between gap-2 border-b border-slate-800/60 last:border-0"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-semibold text-white">{cand.nameZh}</span>
+                        <span className="ml-1.5 font-mono text-amber-300">
+                          {getDisplayCode(cand.symbol)}
+                        </span>
+                      </div>
+                      <span className="text-[10px] text-amber-400 font-semibold shrink-0">
+                        + 加入
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
           <select
             value={quickGroup}
             onChange={(e) => setQuickGroup(e.target.value)}
@@ -192,6 +318,11 @@ export const WatchlistView: React.FC<WatchlistViewProps> = ({
             {adding ? '加入中…' : '加入自選股'}
           </button>
         </form>
+        {quickError && (
+          <div className="mt-2 text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2">
+            {quickError}
+          </div>
+        )}
       </div>
 
       {/* Categorized Watchlist Container */}

@@ -71,12 +71,55 @@ import { DEFAULT_WATCHLIST_GROUPS, WatchlistView } from './components/WatchlistV
 type MainTab = 'markets' | 'sectors' | 'screener' | 'watchlist' | 'portfolio' | 'calendar' | 'alerts';
 type MarketFilter = 'all' | 'index' | 'tw_stock' | 'tw_etf' | 'us_stock' | 'us_etf';
 
+const GUEST_WATCHLIST_KEY = 'investing_guest_watchlists_v1';
+
+function loadGuestWatchlists(): WatchlistItem[] {
+  try {
+    const raw = localStorage.getItem(GUEST_WATCHLIST_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveGuestWatchlists(items: WatchlistItem[]) {
+  try {
+    localStorage.setItem(GUEST_WATCHLIST_KEY, JSON.stringify(items));
+  } catch {
+    // 忽略隱私模式 localStorage 寫入限制
+  }
+}
+
+function normalizeMarket(market: string, symbol: string): 'TW' | 'US' | 'FX' {
+  const m = String(market || '').toUpperCase();
+  if (m === 'TW' || m === 'US' || m === 'FX') return m;
+  if (symbol.startsWith('TW:')) return 'TW';
+  if (symbol.startsWith('FX:')) return 'FX';
+  return 'US';
+}
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authBanner, setAuthBanner] = useState<{
     message: string;
     showExternalLink?: boolean;
   } | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    tone: 'success' | 'info' | 'error';
+  } | null>(null);
+
+  const showToast = (message: string, tone: 'success' | 'info' | 'error' = 'success') => {
+    setToast({ message, tone });
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   const [instruments, setInstruments] = useState<InstrumentOverview[]>([]);
   const [extraQuotes, setExtraQuotes] = useState<Record<string, InstrumentOverview>>({});
@@ -85,8 +128,8 @@ export default function App() {
   const [loadingMarkets, setLoadingMarkets] = useState(true);
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
 
-  // User synced collections
-  const [watchlists, setWatchlists] = useState<WatchlistItem[]>([]);
+  // User synced collections (未登入時自動從 localStorage 載入本機自選股)
+  const [watchlists, setWatchlists] = useState<WatchlistItem[]>(() => loadGuestWatchlists());
   const [holdings, setHoldings] = useState<PortfolioHolding[]>([]);
   const [alerts, setAlerts] = useState<PriceAlert[]>([]);
   const [notes, setNotes] = useState<MarketNote[]>([]);
@@ -111,6 +154,7 @@ export default function App() {
   const [searchResults, setSearchResults] = useState<
     { symbol: string; market: string; nameZh: string; exchangeZh: string }[]
   >([]);
+  const [searchLoading, setSearchLoading] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
 
   // Load market overview + calendar
@@ -156,7 +200,7 @@ export default function App() {
       clearSubs();
       setUser(currentUser);
       if (!currentUser) {
-        setWatchlists([]);
+        setWatchlists(loadGuestWatchlists());
         setHoldings([]);
         setAlerts([]);
         setNotes([]);
@@ -166,6 +210,7 @@ export default function App() {
       setAuthBanner(null);
 
       const uid = currentUser.uid;
+      let syncedGuest = false;
       unsubs.push(
         onSnapshot(
           query(collection(db, 'watchlists'), where('ownerId', '==', uid)),
@@ -175,6 +220,40 @@ export default function App() {
             );
             rows.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
             setWatchlists(rows);
+
+            // 若使用者在未登入前曾加入本機自選股，登入後自動合併同步上雲端
+            if (!syncedGuest) {
+              syncedGuest = true;
+              const guestItems = loadGuestWatchlists();
+              if (guestItems.length > 0) {
+                const cloudSyms = new Set(rows.map((r) => r.symbol));
+                const toSync = guestItems.filter(
+                  (g) => !cloudSyms.has(g.symbol) && /^[A-Z]+:[A-Z0-9._^-]+$/.test(g.symbol)
+                );
+                if (toSync.length > 0) {
+                  Promise.all(
+                    toSync.map((g) =>
+                      addDoc(collection(db, 'watchlists'), {
+                        ownerId: uid,
+                        symbol: g.symbol,
+                        market: normalizeMarket(g.market, g.symbol),
+                        nameZh: (g.nameZh || getDisplayCode(g.symbol)).slice(0, 80),
+                        group: (g.group || '').slice(0, 40),
+                        note: (g.note || '').slice(0, 300),
+                        createdAt: g.createdAt || new Date().toISOString(),
+                      })
+                    )
+                  )
+                    .then(() => {
+                      saveGuestWatchlists([]);
+                      showToast(`已將 ${toSync.length} 檔本機自選股同步至雲端帳號`, 'info');
+                    })
+                    .catch(() => {});
+                } else {
+                  saveGuestWatchlists([]);
+                }
+              }
+            }
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'watchlists')
         ),
@@ -262,20 +341,28 @@ export default function App() {
     const q = searchQuery.trim();
     if (!q) {
       setSearchResults([]);
+      setSearchLoading(false);
       return;
     }
+    let cancelled = false;
+    setSearchLoading(true);
     const timer = setTimeout(async () => {
       try {
         const res = await fetch(`/api/markets/search?q=${encodeURIComponent(q)}`);
-        if (res.ok) {
+        if (!cancelled && res.ok) {
           const data = await res.json();
           setSearchResults(data.results || []);
         }
       } catch {
-        setSearchResults([]);
+        if (!cancelled) setSearchResults([]);
+      } finally {
+        if (!cancelled) setSearchLoading(false);
       }
-    }, 250);
-    return () => clearTimeout(timer);
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [searchQuery]);
 
   // Deferred Sign-In Helper
@@ -295,33 +382,71 @@ export default function App() {
     return null;
   };
 
-  // Watchlist CRUD
+  // Watchlist CRUD（支援已登入雲端即時同步 + 未登入本機即時保存，100% 不中斷且附 Toast 回饋）
   const handleToggleWatchlist = async (item: {
     symbol: string;
     market: string;
     nameZh: string;
     group?: string;
   }) => {
-    const currentUser = await ensureSignedIn();
-    if (!currentUser) return;
+    const cleanSymbol = String(item.symbol || '').trim().toUpperCase();
+    if (!/^[A-Z]+:[A-Z0-9._^-]+$/.test(cleanSymbol)) {
+      showToast('標的代碼格式不正確，無法加入自選股', 'error');
+      return;
+    }
+    const cleanMarket = normalizeMarket(item.market, cleanSymbol);
+    const cleanName = (item.nameZh || getDisplayCode(cleanSymbol)).trim().slice(0, 80);
+    const existing = watchlists.find((w) => w.symbol === cleanSymbol);
+    const currentUser = auth.currentUser;
 
-    const existing = watchlists.find((w) => w.symbol === item.symbol);
+    if (!currentUser) {
+      setWatchlists((prev) => {
+        const next = existing
+          ? prev.filter((w) => w.symbol !== cleanSymbol)
+          : [
+              {
+                id: `local-${cleanSymbol}-${Date.now()}`,
+                ownerId: 'local',
+                symbol: cleanSymbol,
+                market: cleanMarket,
+                nameZh: cleanName,
+                group: (item.group || '').slice(0, 40),
+                note: '',
+                createdAt: new Date().toISOString(),
+              },
+              ...prev,
+            ];
+        saveGuestWatchlists(next);
+        return next;
+      });
+      showToast(
+        existing
+          ? `已移出自選股：${cleanName}`
+          : `已加入自選股：${cleanName}（本機暫存，登入 Google 可跨裝置同步）`,
+        existing ? 'info' : 'success'
+      );
+      return;
+    }
+
     try {
       if (existing) {
         await deleteDoc(doc(db, 'watchlists', existing.id));
+        showToast(`已移出自選股：${cleanName}`, 'info');
       } else {
         await addDoc(collection(db, 'watchlists'), {
           ownerId: currentUser.uid,
-          symbol: item.symbol,
-          market: item.market,
-          nameZh: item.nameZh.slice(0, 80),
+          symbol: cleanSymbol,
+          market: cleanMarket,
+          nameZh: cleanName,
           group: (item.group || '').slice(0, 40),
           note: '',
           createdAt: new Date().toISOString(),
         });
+        showToast(`已加入自選股：${cleanName}（${getDisplayCode(cleanSymbol)}）`, 'success');
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'watchlists');
+      console.error('Watchlist toggle error:', err);
+      showToast('加入自選股失敗，請稍後再試或重新登入', 'error');
     }
   };
 
@@ -332,28 +457,67 @@ export default function App() {
     group: string;
     note?: string;
   }) => {
-    const currentUser = await ensureSignedIn();
-    if (!currentUser) return;
+    const cleanSymbol = String(item.symbol || '').trim().toUpperCase();
+    if (!/^[A-Z]+:[A-Z0-9._^-]+$/.test(cleanSymbol)) {
+      showToast('標的代碼格式不正確，請從搜尋建議選取公司', 'error');
+      return;
+    }
+    const cleanMarket = normalizeMarket(item.market, cleanSymbol);
+    const cleanName = (item.nameZh || getDisplayCode(cleanSymbol)).trim().slice(0, 80);
+    const cleanGroup = (item.group || '').trim().slice(0, 40);
+    const existing = watchlists.find((w) => w.symbol === cleanSymbol);
+    const currentUser = auth.currentUser;
 
-    const existing = watchlists.find((w) => w.symbol === item.symbol);
+    if (!currentUser) {
+      setWatchlists((prev) => {
+        const next = existing
+          ? prev.map((w) => (w.symbol === cleanSymbol ? { ...w, group: cleanGroup } : w))
+          : [
+              {
+                id: `local-${cleanSymbol}-${Date.now()}`,
+                ownerId: 'local',
+                symbol: cleanSymbol,
+                market: cleanMarket,
+                nameZh: cleanName,
+                group: cleanGroup,
+                note: (item.note || '').slice(0, 300),
+                createdAt: new Date().toISOString(),
+              },
+              ...prev,
+            ];
+        saveGuestWatchlists(next);
+        return next;
+      });
+      showToast(
+        existing
+          ? `已更新「${cleanName}」分類為「${cleanGroup || '未分類'}」`
+          : `已加入自選股：${cleanName}（${getDisplayCode(cleanSymbol)}）`,
+        'success'
+      );
+      return;
+    }
+
     try {
       if (existing) {
         await updateDoc(doc(db, 'watchlists', existing.id), {
-          group: item.group.slice(0, 40),
+          group: cleanGroup,
         });
+        showToast(`已更新「${cleanName}」分類為「${cleanGroup || '未分類'}」`, 'info');
       } else {
         await addDoc(collection(db, 'watchlists'), {
           ownerId: currentUser.uid,
-          symbol: item.symbol,
-          market: item.market,
-          nameZh: item.nameZh.slice(0, 80),
-          group: item.group.slice(0, 40),
+          symbol: cleanSymbol,
+          market: cleanMarket,
+          nameZh: cleanName,
+          group: cleanGroup,
           note: (item.note || '').slice(0, 300),
           createdAt: new Date().toISOString(),
         });
+        showToast(`已加入自選股：${cleanName}（${getDisplayCode(cleanSymbol)}）`, 'success');
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'watchlists');
+      console.error('Watchlist add error:', err);
+      showToast('加入自選股失敗，請稍後再試或重新登入', 'error');
     }
   };
 
@@ -361,28 +525,67 @@ export default function App() {
     items: { symbol: string; market: string; nameZh: string }[],
     group: string
   ) => {
-    const currentUser = await ensureSignedIn();
-    if (!currentUser) return;
     const cleanGroup = group.slice(0, 40);
+    const currentUser = auth.currentUser;
+
+    if (!currentUser) {
+      setWatchlists((prev) => {
+        const map = new Map(prev.map((w) => [w.symbol, w]));
+        for (const item of items) {
+          const sym = String(item.symbol || '').trim().toUpperCase();
+          if (!/^[A-Z]+:[A-Z0-9._^-]+$/.test(sym)) continue;
+          const existing = map.get(sym);
+          if (existing) {
+            map.set(sym, { ...existing, group: cleanGroup });
+          } else {
+            map.set(sym, {
+              id: `local-${sym}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              ownerId: 'local',
+              symbol: sym,
+              market: normalizeMarket(item.market, sym),
+              nameZh: (item.nameZh || getDisplayCode(sym)).slice(0, 80),
+              group: cleanGroup,
+              note: '',
+              createdAt: new Date().toISOString(),
+            });
+          }
+        }
+        const next = [...map.values()].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+        saveGuestWatchlists(next);
+        return next;
+      });
+      showToast(`已批次加入 ${items.length} 檔至自選股「${cleanGroup}」`, 'success');
+      return;
+    }
+
+    let successCount = 0;
     for (const item of items) {
-      const existing = watchlists.find((w) => w.symbol === item.symbol);
+      const sym = String(item.symbol || '').trim().toUpperCase();
+      if (!/^[A-Z]+:[A-Z0-9._^-]+$/.test(sym)) continue;
+      const existing = watchlists.find((w) => w.symbol === sym);
       try {
         if (existing) {
           await updateDoc(doc(db, 'watchlists', existing.id), { group: cleanGroup });
         } else {
           await addDoc(collection(db, 'watchlists'), {
             ownerId: currentUser.uid,
-            symbol: item.symbol,
-            market: item.market,
-            nameZh: item.nameZh.slice(0, 80),
+            symbol: sym,
+            market: normalizeMarket(item.market, sym),
+            nameZh: (item.nameZh || getDisplayCode(sym)).slice(0, 80),
             group: cleanGroup,
             note: '',
             createdAt: new Date().toISOString(),
           });
         }
+        successCount += 1;
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, 'watchlists');
+        console.error('Batch watchlist add error:', err);
       }
+    }
+    if (successCount > 0) {
+      showToast(`已批次加入 ${successCount} 檔至自選股「${cleanGroup}」`, 'success');
+    } else {
+      showToast('批次加入自選股失敗，請稍後再試', 'error');
     }
   };
 
@@ -390,23 +593,51 @@ export default function App() {
     id: string,
     updates: { group?: string; note?: string }
   ) => {
-    if (!auth.currentUser) return;
+    if (!auth.currentUser) {
+      setWatchlists((prev) => {
+        const next = prev.map((w) =>
+          w.id === id
+            ? {
+                ...w,
+                ...(updates.group !== undefined ? { group: updates.group.slice(0, 40) } : {}),
+                ...(updates.note !== undefined ? { note: updates.note.slice(0, 300) } : {}),
+              }
+            : w
+        );
+        saveGuestWatchlists(next);
+        return next;
+      });
+      showToast('已更新自選分類', 'info');
+      return;
+    }
     try {
       const payload: Record<string, string> = {};
       if (updates.group !== undefined) payload.group = updates.group.slice(0, 40);
       if (updates.note !== undefined) payload.note = updates.note.slice(0, 300);
       await updateDoc(doc(db, 'watchlists', id), payload);
+      showToast('已更新自選分類', 'info');
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `watchlists/${id}`);
+      console.error('Watchlist update error:', err);
+      showToast('更新自選分類失敗', 'error');
     }
   };
 
   const handleRemoveWatchlist = async (item: WatchlistItem) => {
-    if (!auth.currentUser) return;
+    if (!auth.currentUser) {
+      setWatchlists((prev) => {
+        const next = prev.filter((w) => w.id !== item.id);
+        saveGuestWatchlists(next);
+        return next;
+      });
+      showToast(`已移出自選股：${item.nameZh}`, 'info');
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'watchlists', item.id));
+      showToast(`已移出自選股：${item.nameZh}`, 'info');
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `watchlists/${item.id}`);
+      console.error('Watchlist delete error:', err);
+      showToast('移除自選股失敗', 'error');
     }
   };
 
@@ -652,37 +883,81 @@ export default function App() {
                 type="text"
                 value={searchQuery}
                 onFocus={() => setSearchOpen(true)}
-                onBlur={() => setTimeout(() => setSearchOpen(false), 180)}
+                onBlur={() => setTimeout(() => setSearchOpen(false), 240)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && searchResults.length > 0) {
+                    e.preventDefault();
+                    setSelectedSymbol(searchResults[0].symbol);
+                    setSearchQuery('');
+                    setSearchOpen(false);
+                  }
+                }}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
                   setSearchOpen(true);
                 }}
-                placeholder="搜尋台美股代碼或名稱（如 2330、台積電、NVDA、0050）"
+                placeholder="搜尋台美股公司名稱或代碼（如 南亞科、台積電、2330、輝達）"
                 className="w-full bg-transparent text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
               />
             </div>
 
-            {searchOpen && searchResults.length > 0 && (
+            {searchOpen && searchQuery.trim().length > 0 && (
               <div className="absolute left-0 right-0 mt-1.5 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl overflow-hidden z-40 max-h-80 overflow-y-auto">
-                {searchResults.map((r) => (
-                  <button
-                    key={r.symbol}
-                    onMouseDown={() => {
-                      setSelectedSymbol(r.symbol);
-                      setSearchQuery('');
-                      setSearchOpen(false);
-                    }}
-                    className="w-full px-3.5 py-2.5 text-left hover:bg-slate-800 flex items-center justify-between text-xs border-b border-slate-800/60 last:border-0"
-                  >
-                    <div>
-                      <span className="font-semibold text-white">{r.nameZh}</span>
-                      <span className="ml-2 font-mono text-amber-300">
-                        {getDisplayCode(r.symbol)}
-                      </span>
-                    </div>
-                    <span className="text-[11px] text-slate-400">{r.exchangeZh}</span>
-                  </button>
-                ))}
+                {searchLoading && searchResults.length === 0 ? (
+                  <div className="px-3.5 py-3 text-xs text-slate-400">正在搜尋全台美股公司…</div>
+                ) : searchResults.length === 0 ? (
+                  <div className="px-3.5 py-3 text-xs text-slate-400">
+                    找不到符合「{searchQuery.trim()}」的台美股標的，請試著輸入簡稱或代碼
+                  </div>
+                ) : (
+                  searchResults.map((r) => {
+                    const isStarred = watchedSet.has(r.symbol);
+                    return (
+                      <div
+                        key={r.symbol}
+                        className="w-full px-3.5 py-2 hover:bg-slate-800 flex items-center justify-between gap-2 text-xs border-b border-slate-800/60 last:border-0"
+                      >
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setSelectedSymbol(r.symbol);
+                            setSearchQuery('');
+                            setSearchOpen(false);
+                          }}
+                          className="flex-1 text-left min-w-0 py-0.5"
+                        >
+                          <span className="font-semibold text-white">{r.nameZh}</span>
+                          <span className="ml-2 font-mono text-amber-300">
+                            {getDisplayCode(r.symbol)}
+                          </span>
+                          <span className="ml-2 text-[11px] text-slate-400">{r.exchangeZh}</span>
+                        </button>
+                        <button
+                          type="button"
+                          title={isStarred ? '移出自選股' : '一鍵加入自選股'}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleWatchlist({
+                              symbol: r.symbol,
+                              market: r.market,
+                              nameZh: r.nameZh,
+                            });
+                          }}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold shrink-0 transition-colors ${
+                            isStarred
+                              ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                              : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-amber-400 hover:text-amber-300'
+                          }`}
+                        >
+                          <Star className={`w-3 h-3 ${isStarred ? 'fill-amber-400 text-amber-400' : ''}`} />
+                          {isStarred ? '已自選' : '加自選'}
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             )}
           </div>
@@ -1314,6 +1589,27 @@ export default function App() {
           notes={notes}
           alerts={alerts}
         />
+      )}
+
+      {/* Floating Toast Notification（層級高於個股彈窗，確保點擊自選都有即時回饋） */}
+      {toast && (
+        <div
+          role="status"
+          className={`fixed bottom-5 right-5 z-[70] max-w-sm px-4 py-2.5 rounded-xl border shadow-2xl text-xs font-semibold flex items-center gap-2 transition-all ${
+            toast.tone === 'success'
+              ? 'bg-emerald-950/95 border-emerald-500/60 text-emerald-200'
+              : toast.tone === 'error'
+                ? 'bg-rose-950/95 border-rose-500/60 text-rose-200'
+                : 'bg-slate-900/95 border-amber-500/50 text-amber-200'
+          }`}
+        >
+          <Star
+            className={`w-3.5 h-3.5 shrink-0 ${
+              toast.tone === 'success' ? 'fill-emerald-400 text-emerald-400' : 'text-amber-400'
+            }`}
+          />
+          <span>{toast.message}</span>
+        </div>
       )}
     </div>
   );

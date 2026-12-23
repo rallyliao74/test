@@ -130,6 +130,142 @@ export async function getTwseCompanyRegistry() {
   return twseRegistryCache.map || new Map();
 }
 
+let fullTwDirectoryCache = {
+  items: null,
+  byCode: null,
+  otcCodes: new Set(),
+  expiresAt: 0,
+};
+
+/**
+ * 整合全台灣上市 (1,100+) + 上櫃 (900+) + 台股 ETF (250+) 完整中文名稱與代碼名錄，供即時搜尋秒查
+ */
+export async function getFullTwSearchDirectory() {
+  if (fullTwDirectoryCache.items && Date.now() < fullTwDirectoryCache.expiresAt) {
+    return fullTwDirectoryCache;
+  }
+
+  const headers = {
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    Accept: 'application/json',
+  };
+
+  const fetchSafe = async (url, timeoutMs = 7000) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { headers, signal: controller.signal });
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data) ? data : [];
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const [twseReg, tpexRows, dayAllRows] = await Promise.all([
+    getTwseCompanyRegistry(),
+    fetchSafe('https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O', 7000),
+    fetchSafe('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL', 7000),
+  ]);
+
+  const byCode = new Map();
+  const otcCodes = new Set();
+
+  // 1. 證交所上市公司（1,101 家）
+  for (const [code, info] of twseReg.entries()) {
+    byCode.set(code, {
+      code,
+      symbol: `TW:${code}`,
+      yahooSymbol: `${code}.TW`,
+      tvSymbol: `TWSE:${code}`,
+      market: 'TW',
+      category: 'tw_stock',
+      nameZh: info.nameZh,
+      fullNameZh: info.fullNameZh || info.nameZh,
+      nameEn: code,
+      exchangeZh: '台股上市',
+      sectorZh: info.sectorZh,
+      industryZh: info.industryZh,
+      currency: 'TWD',
+      isOtc: false,
+    });
+  }
+
+  // 2. 櫃買中心上櫃公司（903 家）
+  for (const r of tpexRows) {
+    const code = String(r['SecuritiesCompanyCode'] || '').trim();
+    if (!code || byCode.has(code)) continue;
+    const indCode = String(r['SecuritiesIndustryCode'] || '').trim().padStart(2, '0');
+    const mapped = TWSE_INDUSTRY_MAP[indCode] || {
+      industryZh: '上櫃公司',
+      sectorZh: '科技',
+    };
+    const nameZh = String(r['CompanyAbbreviation'] || r['CompanyName'] || code).trim();
+    const fullNameZh = String(r['CompanyName'] || nameZh).trim();
+    otcCodes.add(code);
+    byCode.set(code, {
+      code,
+      symbol: `TW:${code}`,
+      yahooSymbol: `${code}.TWO`,
+      tvSymbol: `TPEX:${code}`,
+      market: 'TW',
+      category: 'tw_stock',
+      nameZh,
+      fullNameZh,
+      nameEn: code,
+      exchangeZh: '台股上櫃',
+      sectorZh: mapped.sectorZh,
+      industryZh: mapped.industryZh,
+      currency: 'TWD',
+      isOtc: true,
+    });
+  }
+
+  // 3. 補齊所有台股 ETF 與其餘證交所掛牌標的（0050、00929、00940、006208 等）
+  for (const r of dayAllRows) {
+    const code = String(r.Code || '').trim();
+    if (!code || byCode.has(code)) continue;
+    if (!/^\d{4,6}[A-Za-z]?$/.test(code)) continue;
+    const nameZh = String(r.Name || code).trim();
+    const isEtf = code.startsWith('00');
+    byCode.set(code, {
+      code,
+      symbol: `TW:${code}`,
+      yahooSymbol: `${code}.TW`,
+      tvSymbol: `TWSE:${code}`,
+      market: 'TW',
+      category: isEtf ? 'tw_etf' : 'tw_stock',
+      nameZh,
+      fullNameZh: nameZh,
+      nameEn: code,
+      exchangeZh: isEtf ? '台股 ETF' : '台股上市',
+      sectorZh: isEtf ? 'ETF 指數' : '台股',
+      industryZh: isEtf ? '台股 ETF' : '上市股票',
+      currency: 'TWD',
+      isOtc: false,
+    });
+  }
+
+  const items = [...byCode.values()];
+  if (items.length > 0) {
+    fullTwDirectoryCache = {
+      items,
+      byCode,
+      otcCodes,
+      expiresAt: Date.now() + REGISTRY_TTL_MS,
+    };
+  }
+  return fullTwDirectoryCache;
+}
+
+export function isTpexOtcCode(code) {
+  return fullTwDirectoryCache.otcCodes.has(String(code || '').trim());
+}
+
 /**
  * 依據證交所官方名錄自動判定台股分類與精算市值（單位：十億新台幣 / Billion TWD）
  */

@@ -1,9 +1,14 @@
 import { INSTRUMENT_CATALOG, resolveInstrumentMeta } from './catalog.js';
-import { buildProInsights, lookupCoreFundamentals } from './fundamentals.js';
+import {
+  US_CORE_FUNDAMENTALS,
+  buildProInsights,
+  lookupCoreFundamentals,
+} from './fundamentals.js';
 import { fetchTwseMisQuotes } from './intraday.js';
 import {
   getChainsForSymbol,
   getConceptsForSymbol,
+  getFullTwSearchDirectory,
   getTwseCompanyRegistry,
   resolveTwClassification,
 } from './taxonomy.js';
@@ -540,14 +545,23 @@ export async function getInstrumentDetail(canonicalSymbol, rangeKey = '1y') {
     dataSource: fetched.dataSource,
   };
 
+  let resolvedNameZh = info.nameZh;
   if (info.market === 'TW' && info.category !== 'index') {
     const code = info.symbol.replace(/^TW:/, '');
-    const [registry, misMap] = await Promise.all([
+    const [registry, misMap, dir] = await Promise.all([
       getTwseCompanyRegistry(),
       /^\d{4,6}$/.test(code) ? fetchTwseMisQuotes([code]) : Promise.resolve(new Map()),
+      getFullTwSearchDirectory().catch(() => null),
     ]);
+    const dirItem = dir?.byCode?.get(code);
+    if (resolvedNameZh.startsWith('台股 ') && dirItem?.nameZh) {
+      resolvedNameZh = dirItem.nameZh;
+    }
     const mis = misMap.get(code);
     if (mis && mis.price > 0) {
+      if (resolvedNameZh.startsWith('台股 ') && mis.nameZh) {
+        resolvedNameZh = mis.nameZh;
+      }
       liveQuote = {
         ...liveQuote,
         price: mis.price,
@@ -562,16 +576,16 @@ export async function getInstrumentDetail(canonicalSymbol, rangeKey = '1y') {
         dataSource: 'twse',
       };
     }
-    const classified = resolveTwClassification(code, info.nameZh, liveQuote.price, registry, core);
-    resolvedSectorZh = classified.sectorZh;
-    resolvedIndustryZh = classified.industryZh;
+    const classified = resolveTwClassification(code, resolvedNameZh, liveQuote.price, registry, core);
+    resolvedSectorZh = dirItem?.sectorZh || classified.sectorZh;
+    resolvedIndustryZh = dirItem?.industryZh || classified.industryZh;
   }
 
   const proInsights = buildProInsights({
     symbol: info.symbol,
     sectorZh: info.category === 'etf' || info.category === 'tw_etf' || info.category === 'us_etf' ? 'ETF 指數' : resolvedSectorZh,
     industryZh: resolvedIndustryZh,
-    nameZh: info.nameZh,
+    nameZh: resolvedNameZh,
     price: liveQuote.price,
     return1m: calcCandleRet(21),
     return3m: calcCandleRet(63),
@@ -589,9 +603,9 @@ export async function getInstrumentDetail(canonicalSymbol, rangeKey = '1y') {
     concepts,
     industryChains,
     nameZh:
-      info.nameZh.startsWith('台股 ') && fetched.meta.longName
+      resolvedNameZh.startsWith('台股 ') && fetched.meta.longName
         ? fetched.meta.longName
-        : info.nameZh,
+        : resolvedNameZh,
     currency: fetched.meta.currency || info.currency,
     quote: liveQuote,
     sparkline,
@@ -676,74 +690,139 @@ export async function searchInstruments(query) {
   const q = String(query || '').trim();
   if (!q) return INSTRUMENT_CATALOG.slice(0, 12);
   const lower = q.toLowerCase();
+  const hasCjk = /[\u4e00-\u9fff]/.test(q);
 
-  const localMatches = INSTRUMENT_CATALOG.filter(
-    (item) =>
-      item.symbol.toLowerCase().includes(lower) ||
-      item.nameZh.toLowerCase().includes(lower) ||
-      item.nameEn.toLowerCase().includes(lower) ||
-      item.sectorZh.toLowerCase().includes(lower)
-  );
+  const scored = [];
+  const seen = new Set();
 
-  // If user typed a Taiwan 4-6 digit stock code not in catalog, offer direct lookup
-  const results = [...localMatches];
-  const seen = new Set(results.map((r) => r.symbol));
+  const pushScored = (item, score) => {
+    if (!item?.symbol || seen.has(item.symbol)) return;
+    seen.add(item.symbol);
+    scored.push({ item, score });
+  };
 
-  if (/^\d{4,6}[A-Za-z]?$/.test(q)) {
-    const sym = `TW:${q.toUpperCase()}`;
-    if (!seen.has(sym)) {
-      results.push(resolveInstrumentMeta(sym));
-      seen.add(sym);
+  const scoreMatch = (code, nameZh, extraText) => {
+    const c = String(code || '').toLowerCase();
+    const n = String(nameZh || '').toLowerCase();
+    const e = String(extraText || '').toLowerCase();
+    if (c === lower) return 1000;
+    if (n === lower) return 950;
+    if (c.startsWith(lower)) return 820;
+    if (n.startsWith(lower)) return 780;
+    if (n.includes(lower)) return 650;
+    if (c.includes(lower)) return 580;
+    if (e.includes(lower)) return 420;
+    return 0;
+  };
+
+  // 1. 優先比對內建核心標的清單
+  for (const item of INSTRUMENT_CATALOG) {
+    const code = item.symbol.replace(/^(TW|US|FX):/, '');
+    const sc = scoreMatch(code, item.nameZh, `${item.symbol} ${item.nameEn} ${item.sectorZh}`);
+    if (sc > 0) pushScored(item, sc + 40);
+  }
+
+  // 2. 比對美股 66 檔中文＋英文旗艦清單（例如搜尋「艾司摩爾」、「賽富時」、「高盛」、「星座能源」）
+  for (const u of US_CORE_FUNDAMENTALS) {
+    const code = u.symbol.replace(/^US:/, '');
+    const sc = scoreMatch(code, u.nameZh, `${u.symbol} ${u.sectorZh} ${u.industryZh}`);
+    if (sc > 0) {
+      pushScored(
+        {
+          symbol: u.symbol,
+          yahooSymbol: code,
+          tvSymbol: code,
+          market: 'US',
+          category: u.isEtf ? 'us_etf' : 'us_stock',
+          nameZh: u.nameZh,
+          nameEn: code,
+          exchangeZh: u.exchangeZh,
+          sectorZh: u.sectorZh,
+          industryZh: u.industryZh,
+          currency: 'USD',
+        },
+        sc + 25
+      );
     }
   }
 
-  // Also query Yahoo Finance search for broader TW / US coverage
+  // 3. 比對全台灣 2,100+ 家上市＋上櫃＋台股 ETF 官方中文名錄（南亞科、藥華藥、創意、元太、00929 等全部秒查）
   try {
-    const yUrl = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(
-      q
-    )}&quotesCount=8&newsCount=0`;
-    const json = await fetchJsonWithTimeout(yUrl, 4000);
-    const quotes = json?.quotes || [];
-    for (const item of quotes) {
-      if (!item.symbol) continue;
-      let canonical = null;
-      let market = null;
-      if (item.symbol.endsWith('.TW') || item.symbol.endsWith('.TWO')) {
-        canonical = `TW:${item.symbol.replace(/\.TWO?$/, '')}`;
-        market = 'TW';
-      } else if (
-        ['NMS', 'NYQ', 'PCX', 'ASE', 'NGM', 'BTS'].includes(item.exchange) &&
-        /^[A-Z0-9.-]+$/.test(item.symbol)
-      ) {
-        canonical = `US:${item.symbol}`;
-        market = 'US';
+    const dir = await getFullTwSearchDirectory();
+    if (dir?.items) {
+      for (const item of dir.items) {
+        const sc = scoreMatch(
+          item.code,
+          item.nameZh,
+          `${item.fullNameZh || ''} ${item.industryZh || ''} ${item.sectorZh || ''}`
+        );
+        if (sc > 0) {
+          // 熱門上市與 ETF 稍微加權，讓搜尋結果更貼近投資人習慣
+          const bonus = item.isOtc ? 0 : 12;
+          pushScored(item, sc + bonus);
+        }
       }
-      if (!canonical || seen.has(canonical)) continue;
-      seen.add(canonical);
-      results.push({
-        symbol: canonical,
-        yahooSymbol: item.symbol,
-        tvSymbol: market === 'TW' ? `TWSE:${canonical.slice(3)}` : item.symbol,
-        market,
-        category: market === 'TW' ? 'tw_stock' : 'us_stock',
-        nameZh: item.shortname || item.longname || canonical,
-        nameEn: item.longname || item.shortname || canonical,
-        exchangeZh: market === 'TW' ? '台股市場' : item.exchDisp || '美股市場',
-        sectorZh: item.sectorDisp || (market === 'TW' ? '台股' : '美股'),
-        currency: market === 'TW' ? 'TWD' : 'USD',
-      });
     }
   } catch {
-    // Fallback gracefully to local + direct symbol match
+    // 忽略名錄載入異常，繼續後續 fallback
   }
 
-  // If uppercase US ticker typed directly
-  if (/^[A-Za-z]{1,5}$/.test(q)) {
-    const sym = `US:${q.toUpperCase()}`;
-    if (!seen.has(sym)) {
-      results.push(resolveInstrumentMeta(sym));
+  // 4. 若使用者輸入 4~6 碼台股代碼且名錄尚未命中，直接提供代碼查詢項目
+  if (/^\d{4,6}[A-Za-z]?$/.test(q)) {
+    const sym = `TW:${q.toUpperCase()}`;
+    pushScored(resolveInstrumentMeta(sym), 760);
+  }
+
+  // 5. 若包含英數代碼／英文公司名（非純中文），再向 Yahoo Finance 補齊其餘海外美股
+  if (!hasCjk || scored.length < 5) {
+    try {
+      const yUrl = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(
+        q
+      )}&quotesCount=8&newsCount=0`;
+      const json = await fetchJsonWithTimeout(yUrl, 3000);
+      const quotes = json?.quotes || [];
+      for (const item of quotes) {
+        if (!item.symbol) continue;
+        let canonical = null;
+        let market = null;
+        if (item.symbol.endsWith('.TW') || item.symbol.endsWith('.TWO')) {
+          canonical = `TW:${item.symbol.replace(/\.TWO?$/, '')}`;
+          market = 'TW';
+        } else if (
+          ['NMS', 'NYQ', 'PCX', 'ASE', 'NGM', 'BTS'].includes(item.exchange) &&
+          /^[A-Z0-9.-]+$/.test(item.symbol)
+        ) {
+          canonical = `US:${item.symbol}`;
+          market = 'US';
+        }
+        if (!canonical || seen.has(canonical)) continue;
+        pushScored(
+          {
+            symbol: canonical,
+            yahooSymbol: item.symbol,
+            tvSymbol: market === 'TW' ? `TWSE:${canonical.slice(3)}` : item.symbol,
+            market,
+            category: market === 'TW' ? 'tw_stock' : 'us_stock',
+            nameZh: item.shortname || item.longname || canonical,
+            nameEn: item.longname || item.shortname || canonical,
+            exchangeZh: market === 'TW' ? '台股市場' : item.exchDisp || '美股市場',
+            sectorZh: item.sectorDisp || (market === 'TW' ? '台股' : '美股'),
+            currency: market === 'TW' ? 'TWD' : 'USD',
+          },
+          500
+        );
+      }
+    } catch {
+      // Fallback gracefully
     }
   }
 
-  return results.slice(0, 15);
+  // 6. 若直接輸入美股英文代碼
+  if (/^[A-Za-z]{1,5}$/.test(q)) {
+    const sym = `US:${q.toUpperCase()}`;
+    pushScored(resolveInstrumentMeta(sym), 520);
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, 15).map((s) => s.item);
 }

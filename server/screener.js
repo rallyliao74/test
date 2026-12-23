@@ -5,6 +5,12 @@ import {
   buildProInsights,
 } from './fundamentals.js';
 import { getInstrumentDetail } from './marketData.js';
+import {
+  getChainsForSymbol,
+  getConceptsForSymbol,
+  getTwseCompanyRegistry,
+  resolveTwClassification,
+} from './taxonomy.js';
 
 const SCREENER_TTL_MS = 5 * 60 * 1000;
 const screenerCache = new Map();
@@ -44,25 +50,6 @@ async function fetchJson(url, timeoutMs = 8000, headers = {}) {
   }
 }
 
-function inferTwSector(code, nameZh) {
-  if (TW_CORE_FUNDAMENTALS[code]) return TW_CORE_FUNDAMENTALS[code];
-  if (code.startsWith('00')) return { sectorZh: 'ETF 指數', industryZh: '台股 ETF' };
-  if (code.startsWith('28') || code.startsWith('58')) return { sectorZh: '金融', industryZh: '金融保險' };
-  if (code.startsWith('26')) return { sectorZh: '航運', industryZh: '航運運輸' };
-  if (code.startsWith('11') || code.startsWith('12') || code.startsWith('13') || code.startsWith('14')) {
-    return { sectorZh: '傳產原物料', industryZh: '傳產製造' };
-  }
-  if (code.startsWith('20')) return { sectorZh: '傳產原物料', industryZh: '鋼鐵金屬' };
-  if (code.startsWith('25')) return { sectorZh: '營建不動產', industryZh: '營建地產' };
-  if (code.startsWith('17') || code.startsWith('41') || code.startsWith('64')) {
-    return { sectorZh: '醫療保健', industryZh: '生技醫療' };
-  }
-  if (nameZh && (nameZh.includes('金') || nameZh.includes('銀') || nameZh.includes('保'))) {
-    return { sectorZh: '金融', industryZh: '金融保險' };
-  }
-  return { sectorZh: '科技', industryZh: '電子與半導體' };
-}
-
 function parseNum(v) {
   if (v === null || v === undefined || v === '' || v === '-') return null;
   const n = Number(String(v).replace(/,/g, ''));
@@ -85,8 +72,14 @@ function attachInsightsToRow(row) {
     technicalCode: row.technicalCode,
   });
 
+  const concepts = getConceptsForSymbol(row.symbol);
+  const chains = getChainsForSymbol(row.symbol);
+
   return {
     ...row,
+    concepts: concepts.map((c) => c.id),
+    conceptNamesZh: concepts.map((c) => c.nameZh),
+    chains,
     ps: insights.ps,
     evEbitda: insights.evEbitda,
     grossMargin: insights.grossMargin,
@@ -114,13 +107,14 @@ function attachInsightsToRow(row) {
 }
 
 async function fetchTwseLiveScreenerRows() {
-  const [dayAllRes, bwibbuRes] = await Promise.allSettled([
-    fetchJson('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL', 7000),
-    fetchJson('https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL', 7000),
+  const [dayAllRes, bwibbuRes, registry] = await Promise.all([
+    fetchJson('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL', 8000).catch(() => []),
+    fetchJson('https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL', 8000).catch(() => []),
+    getTwseCompanyRegistry(),
   ]);
 
-  const dayRows = dayAllRes.status === 'fulfilled' && Array.isArray(dayAllRes.value) ? dayAllRes.value : [];
-  const bwRows = bwibbuRes.status === 'fulfilled' && Array.isArray(bwibbuRes.value) ? bwibbuRes.value : [];
+  const dayRows = Array.isArray(dayAllRes) ? dayAllRes : [];
+  const bwRows = Array.isArray(bwibbuRes) ? bwibbuRes : [];
 
   const bwMap = new Map();
   for (const r of bwRows) {
@@ -143,11 +137,11 @@ async function fetchTwseLiveScreenerRows() {
     const prevClose = price - change;
     const changePercent = prevClose > 0 ? Number(((change / prevClose) * 100).toFixed(2)) : 0;
     const volume = parseNum(r.TradeVolume) ?? 0;
-    const tradeValue = parseNum(r.TradeValue) ?? 0;
+    const tradeValue = parseNum(r.TradeValue) ?? price * volume;
     const nameZh = String(r.Name || code).trim();
     const bw = bwMap.get(code) || {};
     const feat = TW_CORE_FUNDAMENTALS[code];
-    const inferred = inferTwSector(code, nameZh);
+    const classified = resolveTwClassification(code, nameZh, price, registry, feat);
 
     const high = parseNum(r.HighestPrice) ?? price;
     const low = parseNum(r.LowestPrice) ?? price;
@@ -170,7 +164,7 @@ async function fetchTwseLiveScreenerRows() {
 
     const rsiProxy = Number(Math.max(18, Math.min(84, 50 + changePercent * 4.5)).toFixed(1));
     const marketCapB =
-      feat?.marketCapB ?? (tradeValue > 0 ? Number(Math.max(2, (tradeValue / 1e8) * 12).toFixed(1)) : null);
+      classified.marketCapB ?? (tradeValue > 0 ? Number(Math.max(1.5, (tradeValue / 1e8) * 1.2).toFixed(1)) : 5);
 
     out.push(
       attachInsightsToRow({
@@ -179,13 +173,15 @@ async function fetchTwseLiveScreenerRows() {
         market: 'TW',
         nameZh,
         exchangeZh: code.startsWith('00') ? '台股 ETF' : '台灣證交所',
-        sectorZh: inferred.sectorZh,
-        industryZh: inferred.industryZh,
+        sectorZh: classified.sectorZh,
+        industryZh: classified.industryZh,
+        industryCode: classified.industryCode,
         currency: 'TWD',
         price,
         change,
         changePercent,
         volume,
+        tradeValue,
         marketCapB,
         pe: bw.pe ?? feat?.pe ?? null,
         pb: bw.pb ?? feat?.pb ?? null,
@@ -304,9 +300,11 @@ export async function getScreenerUniverse() {
   // 1. Fetch all live TWSE rows in parallel with US screener universe (1y for full YTD/1Y/NX/Vegas)
   const [twseLiveRows, usEnriched] = await Promise.all([
     fetchTwseLiveScreenerRows(),
-    runPool(US_CORE_FUNDAMENTALS, 8, async (u) => {
+    runPool(US_CORE_FUNDAMENTALS, 12, async (u) => {
       const detail = await getInstrumentDetail(u.symbol, '1y');
       const chartFields = buildChartEnrichedFields(detail);
+      const volume = detail.quote.volume || 0;
+      const price = detail.quote.price || 0;
 
       return attachInsightsToRow({
         symbol: u.symbol,
@@ -317,10 +315,11 @@ export async function getScreenerUniverse() {
         sectorZh: u.sectorZh,
         industryZh: u.industryZh,
         currency: 'USD',
-        price: detail.quote.price,
+        price,
         change: detail.quote.change,
         changePercent: detail.quote.changePercent,
-        volume: detail.quote.volume,
+        volume,
+        tradeValue: price * volume,
         marketCapB: u.marketCapB,
         pe: u.pe,
         pb: u.pb,
@@ -335,12 +334,15 @@ export async function getScreenerUniverse() {
   ]);
 
   // 2. Enrich featured TW catalog stocks with real 1y returns, RSI, TD9, Bollinger, NX & technical rating
+  const registry = await getTwseCompanyRegistry();
   const twCatalog = INSTRUMENT_CATALOG.filter((i) => i.market === 'TW' && i.category !== 'index');
-  const twFeaturedEnriched = await runPool(twCatalog, 6, async (item) => {
+  const twFeaturedEnriched = await runPool(twCatalog, 8, async (item) => {
     const detail = await getInstrumentDetail(item.symbol, '1y');
     const code = item.symbol.replace(/^TW:/, '');
-    const feat = TW_CORE_FUNDAMENTALS[code] || inferTwSector(code, item.nameZh);
+    const feat = TW_CORE_FUNDAMENTALS[code];
+    const classified = resolveTwClassification(code, item.nameZh, detail.quote.price, registry, feat);
     const chartFields = buildChartEnrichedFields(detail);
+    const volume = detail.quote.volume || 0;
 
     return {
       symbol: item.symbol,
@@ -348,26 +350,28 @@ export async function getScreenerUniverse() {
       market: 'TW',
       nameZh: item.nameZh,
       exchangeZh: item.exchangeZh,
-      sectorZh: feat.sectorZh,
-      industryZh: feat.industryZh,
+      sectorZh: classified.sectorZh,
+      industryZh: classified.industryZh,
+      industryCode: classified.industryCode,
       currency: 'TWD',
       price: detail.quote.price,
       change: detail.quote.change,
       changePercent: detail.quote.changePercent,
-      volume: detail.quote.volume,
-      marketCapB: feat.marketCapB ?? null,
-      pe: feat.pe ?? null,
-      pb: feat.pb ?? null,
-      divYield: feat.divYield ?? null,
-      peg: feat.peg ?? null,
-      beta: feat.beta ?? null,
+      volume,
+      tradeValue: detail.quote.price * volume,
+      marketCapB: classified.marketCapB ?? feat?.marketCapB ?? null,
+      pe: feat?.pe ?? null,
+      pb: feat?.pb ?? null,
+      divYield: feat?.divYield ?? null,
+      peg: feat?.peg ?? null,
+      beta: feat?.beta ?? null,
       ...chartFields,
       dataSource: detail.quote.dataSource,
       featuredRank: 2,
     };
   });
 
-  // Merge TWSE live fundamentals (PE / PB / Yield) into featured TW rows and recompute Pro Insights
+  // Merge TWSE live fundamentals (PE / PB / Yield / official tradeValue & cap) into featured TW rows and recompute Pro Insights
   const twMap = new Map();
   for (const row of twseLiveRows) {
     twMap.set(row.symbol, row);
@@ -378,6 +382,8 @@ export async function getScreenerUniverse() {
       featRow.symbol,
       attachInsightsToRow({
         ...featRow,
+        tradeValue: live?.tradeValue || featRow.tradeValue,
+        marketCapB: live?.marketCapB ?? featRow.marketCapB,
         pe: live?.pe ?? featRow.pe,
         pb: live?.pb ?? featRow.pb,
         divYield: live?.divYield ?? featRow.divYield,
@@ -388,12 +394,13 @@ export async function getScreenerUniverse() {
   const twSorted = [...twMap.values()]
     .sort((a, b) => {
       if (b.featuredRank !== a.featuredRank) return b.featuredRank - a.featuredRank;
-      return (b.volume || 0) - (a.volume || 0);
+      return (b.tradeValue || b.volume || 0) - (a.tradeValue || a.volume || 0);
     })
-    .slice(0, 350);
+    .slice(0, 950);
 
   const allRows = [...twSorted, ...usEnriched];
   const sectors = [...new Set(allRows.map((r) => r.sectorZh).filter(Boolean))].sort();
+  const industries = [...new Set(allRows.map((r) => r.industryZh).filter(Boolean))].sort();
   const exchanges = [...new Set(allRows.map((r) => r.exchangeZh).filter(Boolean))].sort();
 
   const payload = {
@@ -402,6 +409,7 @@ export async function getScreenerUniverse() {
     twCount: twSorted.length,
     usCount: usEnriched.length,
     sectors,
+    industries,
     exchanges,
     rows: allRows,
   };

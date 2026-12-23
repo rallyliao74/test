@@ -19,6 +19,7 @@ import {
   CalendarDays,
   ExternalLink,
   Filter,
+  Layers,
   LogIn,
   LogOut,
   RefreshCw,
@@ -34,6 +35,7 @@ import type {
   PortfolioHolding,
   PriceAlert,
   SavedScreener,
+  SectorJumpTarget,
   WatchlistItem,
 } from './types';
 import {
@@ -62,9 +64,10 @@ import { PortfolioView } from './components/PortfolioView';
 import { CalendarView } from './components/CalendarView';
 import { AlertsView } from './components/AlertsView';
 import { ScreenerView } from './components/ScreenerView';
+import { SectorsView } from './components/SectorsView';
 import { DEFAULT_WATCHLIST_GROUPS, WatchlistView } from './components/WatchlistView';
 
-type MainTab = 'markets' | 'screener' | 'watchlist' | 'portfolio' | 'calendar' | 'alerts';
+type MainTab = 'markets' | 'sectors' | 'screener' | 'watchlist' | 'portfolio' | 'calendar' | 'alerts';
 type MarketFilter = 'all' | 'index' | 'tw_stock' | 'tw_etf' | 'us_stock' | 'us_etf';
 
 export default function App() {
@@ -90,10 +93,17 @@ export default function App() {
 
   // UI state
   const [activeTab, setActiveTab] = useState<MainTab>('markets');
+  const [sectorJumpTarget, setSectorJumpTarget] = useState<SectorJumpTarget | null>(null);
   const [marketFilter, setMarketFilter] = useState<MarketFilter>('all');
   const [sidebarWatchMarket, setSidebarWatchMarket] = useState<'ALL' | 'TW' | 'US'>('ALL');
   const [redUp, setRedUp] = useState(true); // 台灣習慣：紅漲綠跌
   const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
+
+  const handleJumpToSector = (target: SectorJumpTarget) => {
+    setSelectedSymbol(null);
+    setSectorJumpTarget(target);
+    setActiveTab('sectors');
+  };
 
   // Search Omnibox
   const [searchQuery, setSearchQuery] = useState('');
@@ -737,6 +747,7 @@ export default function App() {
           <div className="max-w-[1440px] mx-auto px-4 flex items-center gap-1 overflow-x-auto">
             {[
               { id: 'markets', label: '市場行情總覽', icon: TrendingUp },
+              { id: 'sectors', label: '板塊與產業鏈', icon: Layers },
               { id: 'screener', label: '股票篩選器', icon: Filter },
               { id: 'watchlist', label: `我的自選股 (${watchlists.length})`, icon: Star },
               { id: 'portfolio', label: `投資組合 (${holdings.length})`, icon: Wallet },
@@ -877,13 +888,22 @@ export default function App() {
                       </button>
                     ))}
                   </div>
-                  <button
-                    onClick={() => setActiveTab('screener')}
-                    className="text-xs font-semibold text-amber-400 hover:text-amber-300 inline-flex items-center gap-1"
-                  >
-                    <Filter className="w-3.5 h-3.5" />
-                    開啟多因子選股器 →
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() => setActiveTab('sectors')}
+                      className="text-xs font-semibold text-sky-400 hover:text-sky-300 inline-flex items-center gap-1"
+                    >
+                      <Layers className="w-3.5 h-3.5" />
+                      板塊熱力圖 →
+                    </button>
+                    <button
+                      onClick={() => setActiveTab('screener')}
+                      className="text-xs font-semibold text-amber-400 hover:text-amber-300 inline-flex items-center gap-1"
+                    >
+                      <Filter className="w-3.5 h-3.5" />
+                      多因子選股器 →
+                    </button>
+                  </div>
                 </div>
 
                 <div className="overflow-x-auto">
@@ -1194,6 +1214,17 @@ export default function App() {
           </div>
         )}
 
+        {activeTab === 'sectors' && (
+          <SectorsView
+            redUp={redUp}
+            watchlistSymbols={watchedSet}
+            onSelectSymbol={(sym) => setSelectedSymbol(sym)}
+            onToggleWatchlist={handleToggleWatchlist}
+            jumpTarget={sectorJumpTarget}
+            onJumpConsumed={() => setSectorJumpTarget(null)}
+          />
+        )}
+
         {activeTab === 'screener' && (
           <ScreenerView
             redUp={redUp}
@@ -1275,6 +1306,7 @@ export default function App() {
           onCreateAlert={handleCreateAlert}
           onCreateNote={handleCreateNote}
           onDeleteNote={handleDeleteNote}
+          onJumpToSector={handleJumpToSector}
           notes={notes}
           alerts={alerts}
         />

@@ -3,6 +3,9 @@ import {
   BellPlus,
   Download,
   FileText,
+  Flame,
+  GitBranch,
+  Layers,
   RefreshCw,
   Scale,
   ShieldCheck,
@@ -17,6 +20,7 @@ import type {
   InstrumentDetail,
   MarketNote,
   PriceAlert,
+  SectorJumpTarget,
 } from '../types';
 import {
   formatCandleTime,
@@ -58,6 +62,7 @@ interface InstrumentDetailModalProps {
     eventDate: string;
   }) => Promise<void>;
   onDeleteNote: (id: string) => Promise<void>;
+  onJumpToSector?: (target: SectorJumpTarget) => void;
   notes: MarketNote[];
   alerts: PriceAlert[];
 }
@@ -71,6 +76,7 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
   onCreateAlert,
   onCreateNote,
   onDeleteNote,
+  onJumpToSector,
   notes,
   alerts,
 }) => {
@@ -363,6 +369,67 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Moomoo 風格：所屬官方行業 / 概念板塊 / 產業鏈雙向跳轉列 */}
+              {detail.category !== 'index' && detail.category !== 'fx' && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
+                  <span className="text-slate-500 font-medium mr-0.5">所屬分類：</span>
+                  {detail.industryZh && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onJumpToSector?.({
+                          dimension: 'industries',
+                          market: detail.market === 'TW' ? 'TW' : 'US',
+                          boardId: `${detail.market}:${detail.industryZh}`,
+                          viewMode: 'heatmap',
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-300 font-semibold transition-colors"
+                      title="點擊跳轉至該官方行業板塊熱力圖與同業比較"
+                    >
+                      <Layers className="w-3 h-3" />
+                      {detail.sectorZh} › {detail.industryZh}
+                    </button>
+                  )}
+                  {(detail.concepts || []).map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() =>
+                        onJumpToSector?.({
+                          dimension: 'concepts',
+                          market: 'ALL',
+                          boardId: c.id,
+                          viewMode: 'heatmap',
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 font-semibold transition-colors"
+                      title="點擊查看該熱門概念板塊全部成分股"
+                    >
+                      <Flame className="w-3 h-3" />
+                      {c.nameZh}
+                    </button>
+                  ))}
+                  {(detail.industryChains || []).map((ch) => (
+                    <button
+                      key={`${ch.chainId}:${ch.stageKey}`}
+                      type="button"
+                      onClick={() =>
+                        onJumpToSector?.({
+                          dimension: 'chains',
+                          chainId: ch.chainId,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 font-semibold transition-colors"
+                      title="點擊檢視該產業鏈上／中／下游圖譜"
+                    >
+                      <GitBranch className="w-3 h-3" />
+                      {ch.chainNameZh}（{ch.stageLabelZh}）
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {/* Detail Tabs */}
               <div className="flex items-center gap-1 border-b border-slate-800 overflow-x-auto">

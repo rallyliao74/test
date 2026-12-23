@@ -322,7 +322,22 @@ export interface ProInsights {
   piotroskiScore: number | null;
 }
 
+export interface ConceptTag {
+  id: string;
+  nameZh: string;
+}
+
+export interface ChainMembership {
+  chainId: string;
+  chainNameZh: string;
+  stageKey: 'upstream' | 'midstream' | 'downstream';
+  stageLabelZh: string;
+}
+
 export interface InstrumentDetail extends InstrumentOverview {
+  industryZh?: string;
+  concepts?: ConceptTag[];
+  industryChains?: ChainMembership[];
   candles: CandlePoint[];
   technical: TechnicalSummary;
   proInsights?: ProInsights;
@@ -402,11 +417,16 @@ export interface ScreenerRow {
   exchangeZh: string;
   sectorZh: string;
   industryZh: string;
+  industryCode?: string;
+  concepts?: string[];
+  conceptNamesZh?: string[];
+  chains?: ChainMembership[];
   currency: 'TWD' | 'USD';
   price: number;
   change: number;
   changePercent: number;
   volume: number;
+  tradeValue?: number;
   marketCapB: number | null;
   pe: number | null;
   pb: number | null;
@@ -466,3 +486,115 @@ export interface SavedScreener {
   filtersJson: string;
   createdAt: string;
 }
+
+export interface SectorLeaderQuote {
+  symbol: string;
+  code: string;
+  nameZh: string;
+  market: 'TW' | 'US';
+  price: number;
+  changePercent: number;
+}
+
+export interface SectorStockRow {
+  symbol: string;
+  code: string;
+  market: 'TW' | 'US';
+  nameZh: string;
+  sectorZh: string;
+  industryZh: string;
+  currency: 'TWD' | 'USD';
+  price: number;
+  change: number;
+  changePercent: number;
+  return1w: number | null;
+  return1m: number | null;
+  return3m: number | null;
+  returnYtd: number | null;
+  volume: number;
+  marketCapB: number;
+  marketCapUsdB: number;
+  turnoverUsdM: number;
+  pe: number | null;
+  pb: number | null;
+  divYield: number | null;
+  fairValueUpsidePct: number | null;
+  healthScore: number | null;
+  nxActionZh: string;
+  technicalCode: 'strong_buy' | 'buy' | 'neutral' | 'sell' | 'strong_sell';
+  technicalLabelZh: string;
+}
+
+export interface SectorBoardSummary {
+  id: string;
+  nameZh: string;
+  parentSectorZh: string;
+  market: 'ALL' | 'TW' | 'US';
+  tagZh: string | null;
+  descriptionZh: string | null;
+  stockCount: number;
+  advancers: number;
+  unchanged: number;
+  decliners: number;
+  advanceRatio: number;
+  change1d: number;
+  change5d: number;
+  change20d: number;
+  change60d: number;
+  changeYtd: number;
+  totalMarketCapUsdB: number;
+  totalTurnoverUsdM: number;
+  leaders: SectorLeaderQuote[];
+  laggards: SectorLeaderQuote[];
+  symbols: string[];
+}
+
+export interface IndustrialChainStage {
+  key: 'upstream' | 'midstream' | 'downstream';
+  labelZh: string;
+  descriptionZh: string;
+  stockCount: number;
+  advancers: number;
+  unchanged: number;
+  decliners: number;
+  change1d: number;
+  change5d: number;
+  change20d: number;
+  totalMarketCapUsdB: number;
+  symbols: string[];
+}
+
+export interface IndustrialChainSummary {
+  id: string;
+  nameZh: string;
+  subtitleZh: string;
+  stockCount: number;
+  change1d: number;
+  advancers: number;
+  decliners: number;
+  stages: IndustrialChainStage[];
+}
+
+export interface SectorsOverviewResponse {
+  updatedAt: string;
+  usdTwdRate: number;
+  totalStocks: number;
+  twCount: number;
+  usCount: number;
+  twIndustryCount: number;
+  usIndustryCount: number;
+  sectors: SectorBoardSummary[];
+  industries: SectorBoardSummary[];
+  concepts: SectorBoardSummary[];
+  chains: IndustrialChainSummary[];
+  stockMap: Record<string, SectorStockRow>;
+}
+
+export interface SectorJumpTarget {
+  dimension: 'industries' | 'sectors' | 'concepts' | 'chains';
+  market?: 'ALL' | 'TW' | 'US';
+  boardId?: string;
+  chainId?: string;
+  viewMode?: 'heatmap' | 'grid' | 'list';
+}
+

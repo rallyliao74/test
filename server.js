@@ -8,6 +8,7 @@ import {
   searchInstruments,
 } from './server/marketData.js';
 import { getScreenerUniverse } from './server/screener.js';
+import { getSectorsOverview } from './server/sectors.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -65,6 +66,16 @@ app.get('/api/screener', async (_req, res) => {
   } catch (err) {
     console.error('Screener error:', err);
     res.status(500).json({ error: '無法載入股票篩選器資料。' });
+  }
+});
+
+app.get('/api/sectors/overview', async (_req, res) => {
+  try {
+    const data = await getSectorsOverview();
+    res.json(data);
+  } catch (err) {
+    console.error('Sectors overview error:', err);
+    res.status(500).json({ error: '無法載入板塊與產業鏈資料。' });
   }
 });
 

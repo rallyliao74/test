@@ -1,5 +1,11 @@
 import { INSTRUMENT_CATALOG, resolveInstrumentMeta } from './catalog.js';
-import { buildProInsights } from './fundamentals.js';
+import { buildProInsights, lookupCoreFundamentals } from './fundamentals.js';
+import {
+  getChainsForSymbol,
+  getConceptsForSymbol,
+  getTwseCompanyRegistry,
+  resolveTwClassification,
+} from './taxonomy.js';
 import { computeTechnicalSummary } from './technical.js';
 
 const QUOTE_TTL_MS = 60 * 1000;
@@ -514,9 +520,20 @@ export async function getInstrumentDetail(canonicalSymbol, rangeKey = '1y') {
     return past ? Number((((latest - past) / past) * 100).toFixed(2)) : null;
   };
 
+  const core = lookupCoreFundamentals(info.symbol);
+  let resolvedSectorZh = core?.sectorZh || info.sectorZh;
+  let resolvedIndustryZh = core?.industryZh || info.sectorZh;
+  if (info.market === 'TW' && info.category !== 'index') {
+    const code = info.symbol.replace(/^TW:/, '');
+    const registry = await getTwseCompanyRegistry();
+    const classified = resolveTwClassification(code, info.nameZh, fetched.meta.price, registry, core);
+    resolvedSectorZh = classified.sectorZh;
+    resolvedIndustryZh = classified.industryZh;
+  }
+
   const proInsights = buildProInsights({
     symbol: info.symbol,
-    sectorZh: info.category === 'etf' ? 'ETF 指數' : undefined,
+    sectorZh: info.category === 'etf' || info.category === 'tw_etf' || info.category === 'us_etf' ? 'ETF 指數' : resolvedSectorZh,
     price: fetched.meta.price,
     return1m: calcCandleRet(21),
     return3m: calcCandleRet(63),
@@ -524,8 +541,15 @@ export async function getInstrumentDetail(canonicalSymbol, rangeKey = '1y') {
     technicalCode: technical.overall.code,
   });
 
+  const concepts = getConceptsForSymbol(info.symbol);
+  const industryChains = getChainsForSymbol(info.symbol);
+
   const payload = {
     ...info,
+    sectorZh: resolvedSectorZh,
+    industryZh: resolvedIndustryZh,
+    concepts,
+    industryChains,
     nameZh:
       info.nameZh.startsWith('台股 ') && fetched.meta.longName
         ? fetched.meta.longName

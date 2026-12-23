@@ -1,5 +1,6 @@
 import { INSTRUMENT_CATALOG, resolveInstrumentMeta } from './catalog.js';
 import { buildProInsights, lookupCoreFundamentals } from './fundamentals.js';
+import { fetchTwseMisQuotes } from './intraday.js';
 import {
   getChainsForSymbol,
   getConceptsForSymbol,
@@ -8,7 +9,7 @@ import {
 } from './taxonomy.js';
 import { computeTechnicalSummary } from './technical.js';
 
-const QUOTE_TTL_MS = 60 * 1000;
+const QUOTE_TTL_MS = 15 * 1000;
 const CHART_TTL_MS = 5 * 60 * 1000;
 const TWSE_TTL_MS = 5 * 60 * 1000;
 
@@ -523,10 +524,45 @@ export async function getInstrumentDetail(canonicalSymbol, rangeKey = '1y') {
   const core = lookupCoreFundamentals(info.symbol);
   let resolvedSectorZh = core?.sectorZh || info.sectorZh;
   let resolvedIndustryZh = core?.industryZh || info.sectorZh;
+  let liveQuote = {
+    price: fetched.meta.price,
+    prevClose: fetched.meta.prevClose,
+    change: fetched.meta.change,
+    changePercent: fetched.meta.changePercent,
+    open: fetched.meta.open,
+    dayHigh: fetched.meta.dayHigh,
+    dayLow: fetched.meta.dayLow,
+    volume: fetched.meta.volume,
+    fiftyTwoWeekHigh: fetched.meta.fiftyTwoWeekHigh,
+    fiftyTwoWeekLow: fetched.meta.fiftyTwoWeekLow,
+    marketState: fetched.meta.marketState,
+    updatedAt: new Date().toISOString(),
+    dataSource: fetched.dataSource,
+  };
+
   if (info.market === 'TW' && info.category !== 'index') {
     const code = info.symbol.replace(/^TW:/, '');
-    const registry = await getTwseCompanyRegistry();
-    const classified = resolveTwClassification(code, info.nameZh, fetched.meta.price, registry, core);
+    const [registry, misMap] = await Promise.all([
+      getTwseCompanyRegistry(),
+      /^\d{4,6}$/.test(code) ? fetchTwseMisQuotes([code]) : Promise.resolve(new Map()),
+    ]);
+    const mis = misMap.get(code);
+    if (mis && mis.price > 0) {
+      liveQuote = {
+        ...liveQuote,
+        price: mis.price,
+        prevClose: mis.prevClose || liveQuote.prevClose,
+        change: mis.change,
+        changePercent: mis.changePercent,
+        open: mis.open || liveQuote.open,
+        dayHigh: mis.high || liveQuote.dayHigh,
+        dayLow: mis.low || liveQuote.dayLow,
+        volume: mis.volumeShares > 0 ? mis.volumeShares : liveQuote.volume,
+        updatedAt: mis.updatedAt,
+        dataSource: 'twse',
+      };
+    }
+    const classified = resolveTwClassification(code, info.nameZh, liveQuote.price, registry, core);
     resolvedSectorZh = classified.sectorZh;
     resolvedIndustryZh = classified.industryZh;
   }
@@ -534,7 +570,7 @@ export async function getInstrumentDetail(canonicalSymbol, rangeKey = '1y') {
   const proInsights = buildProInsights({
     symbol: info.symbol,
     sectorZh: info.category === 'etf' || info.category === 'tw_etf' || info.category === 'us_etf' ? 'ETF 指數' : resolvedSectorZh,
-    price: fetched.meta.price,
+    price: liveQuote.price,
     return1m: calcCandleRet(21),
     return3m: calcCandleRet(63),
     return1y: !cfg.intraday && fetched.candles.length >= 200 ? calcCandleRet(fetched.candles.length - 1) : null,
@@ -555,21 +591,7 @@ export async function getInstrumentDetail(canonicalSymbol, rangeKey = '1y') {
         ? fetched.meta.longName
         : info.nameZh,
     currency: fetched.meta.currency || info.currency,
-    quote: {
-      price: fetched.meta.price,
-      prevClose: fetched.meta.prevClose,
-      change: fetched.meta.change,
-      changePercent: fetched.meta.changePercent,
-      open: fetched.meta.open,
-      dayHigh: fetched.meta.dayHigh,
-      dayLow: fetched.meta.dayLow,
-      volume: fetched.meta.volume,
-      fiftyTwoWeekHigh: fetched.meta.fiftyTwoWeekHigh,
-      fiftyTwoWeekLow: fetched.meta.fiftyTwoWeekLow,
-      marketState: fetched.meta.marketState,
-      updatedAt: new Date().toISOString(),
-      dataSource: fetched.dataSource,
-    },
+    quote: liveQuote,
     sparkline,
     technical,
     proInsights,
@@ -588,10 +610,10 @@ export async function getInstrumentDetail(canonicalSymbol, rangeKey = '1y') {
     cfg.live30s
       ? LIVE_30S_TTL_MS
       : cfg.intraday
-        ? 12 * 1000
+        ? 10 * 1000
         : rangeKey === '6m'
-          ? 20 * 1000
-          : 25 * 1000
+          ? 15 * 1000
+          : 20 * 1000
   );
 }
 
@@ -611,6 +633,12 @@ async function runPool(items, concurrency, fn) {
 export async function getMarketOverview() {
   const cached = getCached('markets:overview');
   if (cached) return cached;
+
+  // 單次批次預熱所有台股清單之證交所 MIS 盤中即時報價，確保市場總覽與跑馬燈即時跳動
+  const twCodes = INSTRUMENT_CATALOG.filter((i) => i.market === 'TW' && i.category !== 'index').map((i) =>
+    i.symbol.replace(/^TW:/, '')
+  );
+  await fetchTwseMisQuotes(twCodes);
 
   const detailed = await runPool(INSTRUMENT_CATALOG, 8, async (item) => {
     const full = await getInstrumentDetail(item.symbol, '6m');

@@ -4,6 +4,7 @@ import {
   US_CORE_FUNDAMENTALS,
   buildProInsights,
 } from './fundamentals.js';
+import { fetchTwseMisQuotes } from './intraday.js';
 import { getInstrumentDetail } from './marketData.js';
 import {
   getChainsForSymbol,
@@ -12,7 +13,7 @@ import {
   resolveTwClassification,
 } from './taxonomy.js';
 
-const SCREENER_TTL_MS = 5 * 60 * 1000;
+const SCREENER_TTL_MS = 45 * 1000;
 const screenerCache = new Map();
 
 function getCached(key) {
@@ -397,6 +398,26 @@ export async function getScreenerUniverse() {
       return (b.tradeValue || b.volume || 0) - (a.tradeValue || a.volume || 0);
     })
     .slice(0, 950);
+
+  // 盤中即時覆蓋：單次批次抓取前 55 檔核心與高活躍台股的證交所 MIS 即時價量，兼顧秒回與避免證交所限流
+  const liveMisTargets = twSorted.slice(0, 55).map((r) => r.code);
+  const misMap = await fetchTwseMisQuotes(liveMisTargets);
+  if (misMap.size > 0) {
+    for (let i = 0; i < Math.min(55, twSorted.length); i++) {
+      const row = twSorted[i];
+      const mis = misMap.get(row.code);
+      if (mis && mis.price > 0) {
+        row.price = mis.price;
+        row.change = mis.change;
+        row.changePercent = mis.changePercent;
+        if (mis.volumeShares > 0) {
+          row.volume = mis.volumeShares;
+          row.tradeValue = mis.price * mis.volumeShares;
+        }
+        row.dataSource = 'twse_live';
+      }
+    }
+  }
 
   const allRows = [...twSorted, ...usEnriched];
   const sectors = [...new Set(allRows.map((r) => r.sectorZh).filter(Boolean))].sort();

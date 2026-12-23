@@ -65,6 +65,7 @@ import { CalendarView } from './components/CalendarView';
 import { AlertsView } from './components/AlertsView';
 import { ScreenerView } from './components/ScreenerView';
 import { SectorsView } from './components/SectorsView';
+import { IntradayPulseBar } from './components/IntradayPulseBar';
 import { DEFAULT_WATCHLIST_GROUPS, WatchlistView } from './components/WatchlistView';
 
 type MainTab = 'markets' | 'sectors' | 'screener' | 'watchlist' | 'portfolio' | 'calendar' | 'alerts';
@@ -786,6 +787,9 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      {/* 台美股即時開盤燈號 ＋ 盤中即時異動雷達 */}
+      <IntradayPulseBar redUp={redUp} onSelectSymbol={(sym) => setSelectedSymbol(sym)} />
 
       {/* Auth Notice Banner (including iframe / popup fallback link) */}
       {authBanner && (

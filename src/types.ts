@@ -598,3 +598,94 @@ export interface SectorJumpTarget {
   viewMode?: 'heatmap' | 'grid' | 'list';
 }
 
+export interface OrderBookLevel {
+  price: number;
+  volumeLots: number;
+}
+
+export interface OrderBookSnapshot {
+  bids: OrderBookLevel[];
+  asks: OrderBookLevel[];
+  totalBidLots: number;
+  totalAskLots: number;
+  bidRatioPct: number;
+}
+
+export interface IntradayTick {
+  time: string;
+  price: number;
+  volume: number;
+  unitZh: string;
+  side: 'buy' | 'sell' | 'neutral';
+  sessionZh: string;
+}
+
+export interface IntradayInfo {
+  symbol: string;
+  market: 'TW' | 'US';
+  sessionState: 'PRE_MARKET' | 'OPEN' | 'POST_MARKET' | 'CLOSED';
+  sessionLabelZh: string;
+  localTime: string;
+  tzLabelZh: string;
+  price?: number;
+  priceBasis?: string;
+  prevClose?: number;
+  change?: number;
+  changePercent?: number;
+  open?: number;
+  high?: number;
+  low?: number;
+  limitUp?: number | null;
+  limitDown?: number | null;
+  limitStatus?: 'normal' | 'near_limit_up' | 'near_limit_down';
+  totalLots?: number;
+  lastTradeLots?: number;
+  volumeShares?: number;
+  vwap?: number | null;
+  buyPressurePct?: number;
+  extendedSession?: 'PRE_MARKET' | 'POST_MARKET' | null;
+  extendedLabelZh?: string | null;
+  extendedPrice?: number | null;
+  extendedChange?: number | null;
+  extendedChangePercent?: number | null;
+  extendedTime?: string | null;
+  orderBook: OrderBookSnapshot | null;
+  recentTicks: IntradayTick[];
+  updatedAt: string;
+}
+
+export interface MarketSessionInfo {
+  market: 'TW' | 'US';
+  state: 'PRE_MARKET' | 'OPEN' | 'POST_MARKET' | 'CLOSED';
+  isLive: boolean;
+  labelZh: string;
+  localTime: string;
+  localDate: string;
+  tzLabelZh: string;
+}
+
+export interface IntradayPulseAlert {
+  symbol: string;
+  code: string;
+  market: 'TW' | 'US';
+  nameZh: string;
+  price: number;
+  changePercent: number;
+  totalLots: number;
+  tradeTime: string;
+  bidRatioPct: number;
+  badgeZh: string;
+}
+
+export interface IntradayPulseResponse {
+  updatedAt: string;
+  sessions: {
+    updatedAt: string;
+    tw: MarketSessionInfo;
+    us: MarketSessionInfo;
+  };
+  twLiveCount: number;
+  alerts: IntradayPulseAlert[];
+}
+
+

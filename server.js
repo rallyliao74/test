@@ -1,7 +1,8 @@
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildEconomicAndEarningsCalendar } from './server/catalog.js';
+import { buildEconomicAndEarningsCalendar, resolveInstrumentMeta } from './server/catalog.js';
+import { getIntradayPulse, getSymbolIntradayInfo } from './server/intraday.js';
 import {
   getInstrumentDetail,
   getMarketOverview,
@@ -18,6 +19,28 @@ app.use(express.json());
 
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', time: new Date().toISOString() });
+});
+
+app.get('/api/intraday/pulse', async (_req, res) => {
+  try {
+    const data = await getIntradayPulse();
+    res.json(data);
+  } catch (err) {
+    console.error('Intraday pulse error:', err);
+    res.status(500).json({ error: '無法載入盤中即時異動資訊。' });
+  }
+});
+
+app.get('/api/intraday/:symbol', async (req, res) => {
+  try {
+    const symbol = decodeURIComponent(req.params.symbol);
+    const meta = resolveInstrumentMeta(symbol);
+    const data = await getSymbolIntradayInfo(meta.symbol, meta.yahooSymbol, meta.market);
+    res.json({ symbol: meta.symbol, intraday: data });
+  } catch (err) {
+    console.error('Symbol intraday error:', err);
+    res.status(500).json({ error: '無法載入該標的盤中即時五檔與明細。' });
+  }
 });
 
 app.get('/api/markets/overview', async (_req, res) => {

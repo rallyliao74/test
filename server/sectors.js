@@ -7,7 +7,7 @@
 import { getScreenerUniverse } from './screener.js';
 import { CONCEPT_BOARDS, INDUSTRIAL_CHAINS } from './taxonomy.js';
 
-const SECTORS_TTL_MS = 2 * 60 * 1000;
+const SECTORS_TTL_MS = 30 * 1000;
 const USD_TWD_DEFAULT = 32.45;
 let sectorsCache = { value: null, expiresAt: 0 };
 

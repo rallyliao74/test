@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type {
   InstrumentDetail,
+  IntradayInfo,
   MarketNote,
   PriceAlert,
   SectorJumpTarget,
@@ -36,6 +37,7 @@ import {
 } from '../lib/format';
 import { loadChartPreferences, saveChartPreferences } from '../lib/chartPrefs';
 import { CandleChart } from './CandleChart';
+import { IntradayPanel } from './IntradayPanel';
 import { TechnicalSummaryPanel } from './TechnicalSummaryPanel';
 
 const INTRADAY_KEYS = new Set(['30s', '1min', '2min', '3min', '5m', '10m', '15m', '30m', '1h']);
@@ -473,6 +475,38 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
                     onRangeChange={handleRangeChange}
                     loading={loading}
                     intradayNoteZh={detail.intradayNoteZh}
+                  />
+
+                  {/* 盤中即時資訊（台股五檔委買賣／漲跌停／逐筆明細；美股盤前盤後／VWAP／分時明細） */}
+                  <IntradayPanel
+                    symbol={detail.symbol}
+                    market={detail.market}
+                    redUp={redUp}
+                    autoRefresh={autoRefresh}
+                    onLiveQuoteTick={(live: IntradayInfo) => {
+                      if (!live.price || live.price <= 0) return;
+                      setDetail((prev) => {
+                        if (!prev || prev.symbol !== live.symbol) return prev;
+                        return {
+                          ...prev,
+                          quote: {
+                            ...prev.quote,
+                            price: live.price ?? prev.quote.price,
+                            prevClose: live.prevClose ?? prev.quote.prevClose,
+                            change: live.change ?? prev.quote.change,
+                            changePercent: live.changePercent ?? prev.quote.changePercent,
+                            open: live.open ?? prev.quote.open,
+                            dayHigh: live.high ?? prev.quote.dayHigh,
+                            dayLow: live.low ?? prev.quote.dayLow,
+                            volume:
+                              live.volumeShares && live.volumeShares > 0
+                                ? live.volumeShares
+                                : prev.quote.volume,
+                            updatedAt: live.updatedAt || prev.quote.updatedAt,
+                          },
+                        };
+                      });
+                    }}
                   />
 
                   {/* Pro Insights: Fair Value Range + 5D Financial Health + Piotroski F-Score */}

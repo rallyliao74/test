@@ -44,6 +44,7 @@ interface ScreenerFilters {
   bollFilter: string;
   nxFilter: string;
   supertrendFilter: string;
+  reversalStage: string;
   near52wHigh: boolean;
   near52wLow: boolean;
   aiSemiOnly: boolean;
@@ -79,6 +80,7 @@ interface ScreenerFilters {
   roe: NumRange;
   roa: NumRange;
   rsi14: NumRange;
+  reversalScore: NumRange;
 }
 
 const DEFAULT_FILTERS: ScreenerFilters = {
@@ -92,6 +94,7 @@ const DEFAULT_FILTERS: ScreenerFilters = {
   bollFilter: 'any',
   nxFilter: 'any',
   supertrendFilter: 'any',
+  reversalStage: 'any',
   near52wHigh: false,
   near52wLow: false,
   aiSemiOnly: false,
@@ -126,6 +129,7 @@ const DEFAULT_FILTERS: ScreenerFilters = {
   roe: { ...EMPTY_RANGE },
   roa: { ...EMPTY_RANGE },
   rsi14: { ...EMPTY_RANGE },
+  reversalScore: { ...EMPTY_RANGE },
 };
 
 interface PresetDef {
@@ -133,10 +137,43 @@ interface PresetDef {
   label: string;
   badge: string;
   viewTab?: ViewTab;
+  sortKey?: SortKey;
   apply: Partial<ScreenerFilters>;
 }
 
 const PRESETS: PresetDef[] = [
+  {
+    id: 'reversal_opportunity',
+    label: '錯殺反轉起漲 (QCOM公式)',
+    badge: '≥65分 · 左側卡位',
+    viewTab: 'technical',
+    sortKey: 'reversalScore',
+    apply: { reversalScore: { min: '65', max: '' } },
+  },
+  {
+    id: 'reversal_breakout',
+    label: '錯殺主升突破',
+    badge: '≥80分 · 放量起飛',
+    viewTab: 'technical',
+    sortKey: 'reversalScore',
+    apply: { reversalScore: { min: '80', max: '' } },
+  },
+  {
+    id: 'nx_golden_imminent',
+    label: 'NX 藍帶準備穿黃帶',
+    badge: '金叉醞釀 · 空翻多',
+    viewTab: 'technical',
+    sortKey: 'reversalScore',
+    apply: { nxFilter: 'golden_imminent' },
+  },
+  {
+    id: 'nx_imminent_or_crossed',
+    label: 'NX 金叉醞釀＋剛上穿',
+    badge: '起漲全收錄',
+    viewTab: 'technical',
+    sortKey: 'reversalScore',
+    apply: { nxFilter: 'imminent_or_crossed' },
+  },
   {
     id: 'piotroski_picks',
     label: 'Piotroski 強健選股',
@@ -176,20 +213,6 @@ const PRESETS: PresetDef[] = [
       divStreakYears: { min: '10', max: '' },
       payoutRatio: { min: '', max: '85' },
     },
-  },
-  {
-    id: 'nx_golden_imminent',
-    label: 'NX 藍帶準備穿黃帶',
-    badge: '金叉醞釀 · 空翻多',
-    viewTab: 'technical',
-    apply: { nxFilter: 'golden_imminent' },
-  },
-  {
-    id: 'nx_imminent_or_crossed',
-    label: 'NX 金叉醞釀＋剛上穿',
-    badge: '起漲全收錄',
-    viewTab: 'technical',
-    apply: { nxFilter: 'imminent_or_crossed' },
   },
   {
     id: 'nx_bull',
@@ -304,7 +327,8 @@ type SortKey =
   | 'return3m'
   | 'returnYtd'
   | 'return1y'
-  | 'rsi14';
+  | 'rsi14'
+  | 'reversalScore';
 
 interface CustomColDef {
   id: string;
@@ -358,6 +382,50 @@ function formatCap(capB: number | null, currency: 'TWD' | 'USD'): string {
   }
   if (capB >= 1000) return `$${(capB / 1000).toFixed(2)}T`;
   return `$${capB.toFixed(0)}B`;
+}
+
+function renderReversalBadge(r: ScreenerRow): React.ReactNode {
+  if (r.reversalScore === null || r.reversalScore === undefined) {
+    return <span className="text-slate-600">—</span>;
+  }
+  const sc = r.reversalScore;
+  const bd = r.reversalBreakdown;
+  const tipParts: string[] = [];
+  if (bd) {
+    tipParts.push(
+      `錯殺出清 ${bd.flush}/25 · 估值體質 ${bd.value}/30 · 築底NX ${bd.structure}/30 · 動能點火 ${bd.ignition}/15`
+    );
+  }
+  if (r.reversalStopAnchor) {
+    tipParts.push(`防守錨點(近25日低): ${formatRawNumber(r.reversalStopAnchor)}`);
+  }
+  if (r.reversalTags && r.reversalTags.length > 0) {
+    tipParts.push(`亮點: ${r.reversalTags.join(' / ')}`);
+  }
+
+  const badgeCls =
+    sc >= 80
+      ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 font-bold'
+      : sc >= 65
+        ? 'bg-amber-500/20 border-amber-400/60 text-amber-200 font-bold'
+        : sc >= 50
+          ? 'bg-sky-500/15 border-sky-400/40 text-sky-200 font-semibold'
+          : 'bg-slate-800/70 border-slate-700 text-slate-400';
+
+  return (
+    <div className="inline-flex flex-col items-end gap-0.5" title={tipParts.join('\n')}>
+      <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px] font-mono ${badgeCls}`}>
+        <span>{sc}</span>
+        <span className="font-sans text-[10px]">{r.reversalStageZh}</span>
+      </span>
+      {sc >= 50 && (r.reversalStopAnchor || (r.reversalTags && r.reversalTags.length > 0)) && (
+        <span className="text-[10px] text-slate-400 font-sans truncate max-w-[135px]">
+          {r.reversalTags?.[0] || ''}
+          {r.reversalStopAnchor ? `${r.reversalTags?.[0] ? ' · ' : ''}守 ${formatRawNumber(r.reversalStopAnchor)}` : ''}
+        </span>
+      )}
+    </div>
+  );
 }
 
 function matchNumRange(val: number | null | undefined, range: NumRange): boolean {
@@ -575,6 +643,10 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
       ...preset.apply,
     }));
     if (preset.viewTab) setViewTab(preset.viewTab);
+    if (preset.sortKey) {
+      setSortKey(preset.sortKey);
+      setSortDir('desc');
+    }
     setPageSize(50);
   };
 
@@ -624,6 +696,19 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
         clear: () => updateFilter('supertrendFilter', 'any'),
       });
     }
+    if (filters.reversalStage !== 'any') {
+      const rm: Record<string, string> = {
+        breakout: '主升起漲 (≥80分)',
+        accumulate_plus: '左側卡位以上 (≥65分)',
+        accumulate: '左側卡位 (65–79分)',
+        watch_plus: '築底觀察以上 (≥50分)',
+      };
+      chips.push({
+        id: 'reversalStage',
+        label: `錯殺反轉階段: ${rm[filters.reversalStage] || filters.reversalStage}`,
+        clear: () => updateFilter('reversalStage', 'any'),
+      });
+    }
     if (filters.near52wHigh) {
       chips.push({ id: 'near52wHigh', label: '距 52 週高點 8% 內', clear: () => updateFilter('near52wHigh', false) });
     }
@@ -670,6 +755,7 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
       ['roe', 'ROE', '%'],
       ['roa', 'ROA', '%'],
       ['rsi14', 'RSI(14)', ''],
+      ['reversalScore', '錯殺反轉評分', '分'],
     ];
 
     for (const [key, label, suffix] of rangeEntries) {
@@ -759,6 +845,7 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
       if (!matchNumRange(r.roe, filters.roe)) return false;
       if (!matchNumRange(r.roa, filters.roa)) return false;
       if (!matchNumRange(r.rsi14, filters.rsi14)) return false;
+      if (!matchNumRange(r.reversalScore, filters.reversalScore)) return false;
 
       if (filters.near52wHigh) {
         if (r.distFrom52wHighPct === null || r.distFrom52wHighPct < -8) return false;
@@ -822,6 +909,14 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
       if (filters.supertrendFilter !== 'any') {
         if (filters.supertrendFilter === 'bull' && r.supertrendBull !== true) return false;
         if (filters.supertrendFilter === 'bear' && r.supertrendBull !== false) return false;
+      }
+
+      if (filters.reversalStage !== 'any') {
+        const sc = r.reversalScore ?? -1;
+        if (filters.reversalStage === 'breakout' && sc < 80) return false;
+        if (filters.reversalStage === 'accumulate_plus' && sc < 65) return false;
+        if (filters.reversalStage === 'accumulate' && (sc < 65 || sc >= 80)) return false;
+        if (filters.reversalStage === 'watch_plus' && sc < 50) return false;
       }
 
       return true;
@@ -1025,10 +1120,26 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
         ),
     },
     {
+      id: 'reversalScore',
+      label: '錯殺反轉分',
+      sortKey: 'reversalScore',
+      render: (r) => renderReversalBadge(r),
+    },
+    {
       id: 'nxActionZh',
       label: 'NX梯子',
       render: (r) => (
-        <span className={r.nxBlueAboveYellow ? 'text-sky-300 font-medium' : 'text-slate-400'}>
+        <span
+          className={
+            r.nxCrossState === 'golden_imminent'
+              ? 'text-amber-300 font-bold'
+              : r.nxCrossState === 'just_crossed_up'
+                ? 'text-emerald-300 font-bold'
+                : r.nxBlueAboveYellow
+                  ? 'text-sky-300 font-medium'
+                  : 'text-slate-400'
+          }
+        >
           {r.nxActionZh || '—'}
         </span>
       ),
@@ -1751,6 +1862,31 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
                   <option value="bear">空頭紅帶壓制中</option>
                 </select>
               </div>
+              <RangeInputBox
+                label="錯殺反轉評分 (QCOM 公式)"
+                unit="0–100"
+                range={filters.reversalScore}
+                quickPresets={[
+                  { label: '≥50 築底觀察', min: '50', max: '' },
+                  { label: '≥65 左側卡位', min: '65', max: '' },
+                  { label: '≥80 主升起漲', min: '80', max: '' },
+                ]}
+                onChange={(v) => updateFilter('reversalScore', v)}
+              />
+              <div className="p-2.5 rounded-lg border border-amber-500/30 bg-amber-500/5 space-y-1.5">
+                <span className="text-[11px] font-medium text-amber-300">錯殺反轉階段（四維公式）</span>
+                <select
+                  value={filters.reversalStage}
+                  onChange={(e) => updateFilter('reversalStage', e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-slate-100"
+                >
+                  <option value="any">不限階段</option>
+                  <option value="breakout">主升起漲（≥80 分 · 放量點火）</option>
+                  <option value="accumulate_plus">左側卡位以上（≥65 分）</option>
+                  <option value="accumulate">僅左側卡位（65–79 分 · 試單區）</option>
+                  <option value="watch_plus">築底觀察以上（≥50 分）</option>
+                </select>
+              </div>
             </div>
           )}
 
@@ -1992,7 +2128,7 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
                       {renderSortTh('公允空間%', 'fairValueUpsidePct')}
                       {renderSortTh('財務健康', 'healthScore')}
                       {renderSortTh('F-Score', 'piotroskiScore')}
-                      {renderSortTh('ROE%', 'roe')}
+                      {renderSortTh('錯殺反轉', 'reversalScore')}
                       <th className="text-center px-2.5 py-2.5 font-medium whitespace-nowrap">NX 梯子</th>
                     </>
                   )}
@@ -2023,6 +2159,7 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
                   {viewTab === 'technical' && (
                     <>
                       <th className="text-center px-2.5 py-2.5 font-medium whitespace-nowrap">技術總評</th>
+                      {renderSortTh('錯殺反轉', 'reversalScore')}
                       {renderSortTh('RSI(14)', 'rsi14')}
                       <th className="text-center px-2.5 py-2.5 font-medium whitespace-nowrap">NX 黃藍梯子</th>
                       <th className="text-center px-2.5 py-2.5 font-medium whitespace-nowrap">超級趨勢</th>
@@ -2276,8 +2413,8 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
                               <span className="text-slate-600">—</span>
                             )}
                           </td>
-                          <td className="px-2.5 py-2.5 text-right font-mono tabular-nums text-slate-200">
-                            {r.roe !== null && r.roe !== undefined ? `${r.roe.toFixed(1)}%` : '—'}
+                          <td className="px-2.5 py-2.5 text-right whitespace-nowrap">
+                            {renderReversalBadge(r)}
                           </td>
                           <td className="px-2.5 py-2.5 text-center whitespace-nowrap">
                             {r.nxCrossState === 'golden_imminent' || r.nxCrossState === 'just_crossed_up' ? (
@@ -2368,6 +2505,9 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
                             >
                               {r.technicalLabelZh}
                             </span>
+                          </td>
+                          <td className="px-2.5 py-2.5 text-right whitespace-nowrap">
+                            {renderReversalBadge(r)}
                           </td>
                           <td className="px-2.5 py-2.5 text-right font-mono tabular-nums text-slate-200">
                             {r.rsi14 !== null ? r.rsi14.toFixed(1) : '—'}

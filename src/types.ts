@@ -484,6 +484,18 @@ export interface ScreenerRow {
   nxBlueSlopeUp?: boolean | null;
   nxActionZh?: string;
   supertrendBull?: boolean | null;
+  reversalScore?: number | null;
+  reversalStage?: 'breakout' | 'accumulate' | 'watch' | 'none';
+  reversalStageZh?: string;
+  reversalStopAnchor?: number | null;
+  reversalDrawdown60Pct?: number | null;
+  reversalBreakdown?: {
+    flush: number;
+    value: number;
+    structure: number;
+    ignition: number;
+  } | null;
+  reversalTags?: string[];
   technicalCode: 'strong_buy' | 'buy' | 'neutral' | 'sell' | 'strong_sell';
   technicalLabelZh: string;
   dataSource: string;

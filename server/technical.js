@@ -1256,6 +1256,198 @@ export function computeTechnicalSummary(candles) {
     );
   }
 
+function computeReversalTechMetrics(candles, nxRibbon, tdSequential) {
+  if (!candles || candles.length < 60 || !nxRibbon?.summary) return null;
+
+  const n = candles.length;
+  const latest = candles[n - 1];
+  const latestClose = latest.close;
+
+  // 1. 計算近 60 日高點到近 25 日低點的回撤深度
+  const look60Start = Math.max(0, n - 60);
+  let peak60 = 0;
+  for (let i = look60Start; i < n; i++) {
+    if (candles[i].high > peak60) peak60 = candles[i].high;
+  }
+
+  const look25Start = Math.max(0, n - 25);
+  let low25 = Infinity;
+  let low25Idx = n - 1;
+  for (let i = look25Start; i < n; i++) {
+    if (candles[i].low < low25) {
+      low25 = candles[i].low;
+      low25Idx = i;
+    }
+  }
+  const drawdown60Pct =
+    peak60 > 0 && Number.isFinite(low25) ? round(((low25 - peak60) / peak60) * 100, 1) : 0;
+
+  // 2. 計算近 20 日每日 RSI(14) 最低值，偵測是否曾經歷超賣出清
+  const closes = candles.map((c) => c.close);
+  let minRsi20 = 100;
+  const rsiStart = Math.max(15, n - 20);
+  for (let i = rsiStart; i < n; i++) {
+    const r = calcRSI(closes.slice(0, i + 1), 14);
+    if (r !== null && r < minRsi20) minRsi20 = r;
+  }
+  if (minRsi20 === 100) minRsi20 = calcRSI(closes, 14) ?? 50;
+  minRsi20 = round(minRsi20, 1);
+
+  // 檢查近 20 日是否出現神奇九轉低 6~9（買方轉折）
+  const tdMarkers = tdSequential?.markers || [];
+  const recentWindowStartTime = candles[Math.max(0, n - 20)].time;
+  const hasRecentTdLow =
+    (tdSequential?.summary?.currentType === 'buy' && (tdSequential?.summary?.currentCount || 0) >= 6) ||
+    tdMarkers.some(
+      (m) =>
+        m.type === 'buy' &&
+        (m.count >= 8 || m.isNine) &&
+        String(m.time) >= String(recentWindowStartTime)
+    );
+
+  // 3. 均量與爆量／縮量比值
+  const avgVol20Start = Math.max(0, n - 20);
+  let volSum20 = 0;
+  for (let i = avgVol20Start; i < n; i++) volSum20 += candles[i].volume || 0;
+  const avgVol20 = volSum20 / Math.max(1, n - avgVol20Start);
+
+  let volSum5 = 0;
+  for (let i = Math.max(0, n - 5); i < n; i++) volSum5 += candles[i].volume || 0;
+  const avgVol5 = volSum5 / Math.min(5, n);
+  const volRatio5v20 = avgVol20 > 0 ? round(avgVol5 / avgVol20, 2) : 1;
+
+  let volSum2 = 0;
+  for (let i = Math.max(0, n - 2); i < n; i++) volSum2 += candles[i].volume || 0;
+  const volRatio2v20 = avgVol20 > 0 ? round(volSum2 / Math.min(2, n) / avgVol20, 2) : 1;
+
+  // 低點附近 ±3 根是否出現爆量換手、以及低點後 1~5 根是否出現長紅反包
+  let maxVolNearLowRatio = 0;
+  for (let i = Math.max(0, low25Idx - 3); i <= Math.min(n - 1, low25Idx + 3); i++) {
+    const ratio = avgVol20 > 0 ? (candles[i].volume || 0) / avgVol20 : 0;
+    if (ratio > maxVolNearLowRatio) maxVolNearLowRatio = ratio;
+  }
+  let maxReboundGainPct = 0;
+  let hasReboundVol = false;
+  for (let i = Math.max(1, low25Idx); i <= Math.min(n - 1, low25Idx + 5); i++) {
+    const prevC = candles[i - 1].close;
+    const gainPct = prevC > 0 ? ((candles[i].close - prevC) / prevC) * 100 : 0;
+    if (gainPct > maxReboundGainPct) {
+      maxReboundGainPct = gainPct;
+      hasReboundVol = avgVol20 > 0 && (candles[i].volume || 0) >= avgVol20 * 1.0;
+    }
+  }
+  const bounceFromLowPct = low25 > 0 ? ((latestClose - low25) / low25) * 100 : 0;
+
+  // === 維度一：情緒錯殺與超賣出清 (flushScore, 0~25) ===
+  let flushScore = 0;
+  const tags = [];
+  if (drawdown60Pct <= -18) {
+    flushScore += 8;
+    tags.push(`回撤 ${drawdown60Pct}%`);
+  } else if (drawdown60Pct <= -12) {
+    flushScore += 5;
+    tags.push(`回撤 ${drawdown60Pct}%`);
+  } else if (drawdown60Pct <= -8) {
+    flushScore += 2;
+  }
+
+  if (minRsi20 <= 32 || hasRecentTdLow) {
+    flushScore += 6;
+    tags.push(hasRecentTdLow ? '九轉見底' : `超賣RSI ${minRsi20}`);
+  } else if (minRsi20 <= 38) {
+    flushScore += 3;
+  }
+
+  if (maxVolNearLowRatio >= 1.4) flushScore += 5;
+  else if (maxVolNearLowRatio >= 1.15) flushScore += 3;
+
+  if ((maxReboundGainPct >= 4.0 && hasReboundVol) || bounceFromLowPct >= 8.0) {
+    flushScore += 6;
+  } else if (maxReboundGainPct >= 2.5 || bounceFromLowPct >= 4.0) {
+    flushScore += 3;
+  }
+
+  // === 維度三：量縮築底與 NX 飄帶收斂結構 (structureScore, 0~30) ===
+  let structureScore = 0;
+  const nx = nxRibbon.summary;
+  const shortUpper = Math.max(nx.a, nx.b);
+  const shortLower = Math.min(nx.a, nx.b);
+  const shortMid = (nx.a + nx.b) / 2;
+  const longUpper = Math.max(nx.a1, nx.b1);
+
+  const notMakingFreshLow = low25Idx <= n - 3;
+  if (latestClose >= low25 * 1.03 && notMakingFreshLow) {
+    structureScore += 6;
+  } else if (latestClose >= low25 * 1.01 && low25Idx <= n - 2) {
+    structureScore += 3;
+  }
+
+  const effectiveShrink = Math.min(volRatio5v20, volRatio2v20);
+  if (latestClose >= low25 * 1.02 && effectiveShrink <= 0.82) {
+    structureScore += 8;
+    tags.push(`縮量 ${effectiveShrink}x`);
+  } else if (latestClose >= low25 * 1.01 && effectiveShrink <= 1.0) {
+    structureScore += 5;
+  } else if (effectiveShrink <= 1.2) {
+    structureScore += 2;
+  }
+
+  if (nx.crossState === 'golden_imminent') {
+    structureScore += 16;
+    tags.push('NX準備穿黃帶');
+  } else if (nx.crossState === 'just_crossed_up') {
+    structureScore += 16;
+    tags.push('NX剛上穿黃帶');
+  } else if (
+    nx.warmedUp &&
+    nx.blueSlopeUp &&
+    nx.gapPct >= -7.5 &&
+    nx.gapPct <= 2.0 &&
+    latestClose >= shortLower * 0.98
+  ) {
+    structureScore += 11;
+    tags.push('藍帶拐頭向上');
+  } else if (nx.warmedUp && nx.blueAboveYellow && nx.gapPct <= 6.0 && latestClose >= shortLower) {
+    structureScore += 8;
+  } else if (latestClose >= shortMid) {
+    structureScore += 5;
+  }
+
+  // === 維度四：動能點火與站穩關鍵梯位 (ignitionScore, 0~15) ===
+  let ignitionScore = 0;
+  let hasRecentBreakoutBar = false;
+  let hasModerateMomentumBar = false;
+  for (let i = Math.max(1, n - 5); i < n; i++) {
+    const prevC = candles[i - 1].close;
+    const g = prevC > 0 ? ((candles[i].close - prevC) / prevC) * 100 : 0;
+    const vr = avgVol20 > 0 ? (candles[i].volume || 0) / avgVol20 : 0;
+    if (g >= 3.0 && vr >= 1.25) hasRecentBreakoutBar = true;
+    else if (g >= 2.0 && vr >= 1.1) hasModerateMomentumBar = true;
+  }
+  if (hasRecentBreakoutBar) {
+    ignitionScore += 9;
+    tags.push('帶量長紅點火');
+  } else if (hasModerateMomentumBar) {
+    ignitionScore += 5;
+  }
+
+  if (latestClose >= longUpper) ignitionScore += 6;
+  else if (latestClose >= shortUpper) ignitionScore += 4;
+  else if (latestClose >= shortLower) ignitionScore += 2;
+
+  return {
+    flushScore,
+    structureScore,
+    ignitionScore,
+    drawdown60Pct,
+    minRsi20,
+    hasRecentTdLow,
+    volRatio5v20,
+    low25Price: round(low25, 2),
+    tags: tags.slice(0, 4),
+  };
+}
+
   const totalBuy = maBuy + oscBuy;
   const totalSell = maSell + oscSell;
   const totalNeutral = oscNeutral;
@@ -1266,6 +1458,7 @@ export function computeTechnicalSummary(candles) {
   const overallRating = scoreToRating(totalBuy, totalSell, totalSignals);
 
   const prevCandle = candles[candles.length - 2] || candles[candles.length - 1];
+  const reversalTech = computeReversalTechMetrics(candles, nxRibbon, tdSequential);
 
   return {
     overall: {
@@ -1295,5 +1488,6 @@ export function computeTechnicalSummary(candles) {
     vegasTunnel,
     supertrend,
     nxRibbon,
+    reversalTech,
   };
 }

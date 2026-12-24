@@ -57,6 +57,101 @@ function parseNum(v) {
   return Number.isFinite(n) ? n : null;
 }
 
+function computeReversalSummary(row, insights) {
+  const tech = row._reversalTech;
+  if (!tech) {
+    return {
+      reversalScore: null,
+      reversalStage: 'none',
+      reversalStageZh: '—',
+      reversalStopAnchor: null,
+      reversalDrawdown60Pct: null,
+      reversalBreakdown: null,
+      reversalTags: [],
+    };
+  }
+
+  // === 維度二：基本面體質與估值保護傘 (valueScore, 0~30) ===
+  let valueScore = 0;
+  const tags = [...(tech.tags || [])];
+
+  const fvUpside = insights.fairValue?.fairValueUpsidePct ?? null;
+  if (fvUpside !== null) {
+    if (fvUpside >= 15) {
+      valueScore += 10;
+      tags.push(`折價 +${Math.round(fvUpside)}%`);
+    } else if (fvUpside >= 8) {
+      valueScore += 7;
+    } else if (fvUpside >= 0) {
+      valueScore += 4;
+    } else if (fvUpside >= -8) {
+      valueScore += 1;
+    }
+  }
+
+  let moats = 0;
+  if (row.pe !== null && row.pe > 0) {
+    if (row.pe <= 16) moats += 6;
+    else if (row.pe <= 22) moats += 4;
+    else if (row.pe <= 30) moats += 2;
+  }
+  if (row.divYield !== null && row.divYield >= 2.0) moats += 2;
+  else if (row.divYield !== null && row.divYield >= 1.0) moats += 1;
+  valueScore += Math.min(8, moats);
+
+  const health = insights.health?.healthScore ?? null;
+  if (health !== null) {
+    if (health >= 3.5) valueScore += 6;
+    else if (health >= 2.8) valueScore += 4;
+    else if (health >= 2.2) valueScore += 2;
+  }
+  const fScore = insights.piotroskiScore ?? null;
+  if (fScore !== null) {
+    if (fScore >= 7) valueScore += 4;
+    else if (fScore >= 5) valueScore += 2;
+  }
+  if (
+    (insights.revGrowth !== null && insights.revGrowth > 0) ||
+    (insights.epsGrowth !== null && insights.epsGrowth > 0) ||
+    (insights.roe !== null && insights.roe >= 12)
+  ) {
+    valueScore += 2;
+  }
+
+  const totalScore = Math.min(
+    100,
+    Math.max(0, Math.round(tech.flushScore + valueScore + tech.structureScore + tech.ignitionScore))
+  );
+
+  let stage = 'none';
+  let stageZh = '尚未成型';
+  if (totalScore >= 80) {
+    stage = 'breakout';
+    stageZh = '主升起漲';
+  } else if (totalScore >= 65) {
+    stage = 'accumulate';
+    stageZh = '左側卡位';
+  } else if (totalScore >= 50) {
+    stage = 'watch';
+    stageZh = '築底觀察';
+  }
+
+  return {
+    reversalScore: totalScore,
+    reversalStage: stage,
+    reversalStageZh: stageZh,
+    reversalStopAnchor: tech.low25Price ?? null,
+    reversalDrawdown60Pct: tech.drawdown60Pct ?? null,
+    reversalBreakdown: {
+      flush: tech.flushScore,
+      value: valueScore,
+      structure: tech.structureScore,
+      ignition: tech.ignitionScore,
+    },
+    reversalTags: tags.slice(0, 4),
+  };
+}
+
 function attachInsightsToRow(row) {
   const insights = buildProInsights({
     symbol: row.symbol,
@@ -77,9 +172,12 @@ function attachInsightsToRow(row) {
 
   const concepts = getConceptsForSymbol(row.symbol);
   const chains = getChainsForSymbol(row.symbol);
+  const reversal = computeReversalSummary(row, insights);
+
+  const { _reversalTech, ...cleanRow } = row;
 
   return {
-    ...row,
+    ...cleanRow,
     concepts: concepts.map((c) => c.id),
     conceptNamesZh: concepts.map((c) => c.nameZh),
     chains,
@@ -109,6 +207,7 @@ function attachInsightsToRow(row) {
     healthLabelZh: insights.health?.healthLabelZh ?? '—',
     healthBreakdown: insights.health?.breakdown ?? null,
     piotroskiScore: insights.piotroskiScore,
+    ...reversal,
   };
 }
 
@@ -302,6 +401,7 @@ function buildChartEnrichedFields(detail) {
     supertrendBull: st ? st.direction === 1 : null,
     technicalCode: detail.technical.overall.code,
     technicalLabelZh: detail.technical.overall.labelZh,
+    _reversalTech: detail.technical?.reversalTech || null,
   };
 }
 

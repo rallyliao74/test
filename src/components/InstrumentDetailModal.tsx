@@ -6,6 +6,8 @@ import {
   Flame,
   GitBranch,
   Layers,
+  PanelRightClose,
+  PanelRightOpen,
   RefreshCw,
   Scale,
   ShieldCheck,
@@ -92,6 +94,7 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
   const [activeTab, setActiveTab] = useState<'overview' | 'technical' | 'history' | 'notes'>(
     'overview'
   );
+  const [showOrderBook, setShowOrderBook] = useState(true);
 
   // Quick alert form
   const [alertCond, setAlertCond] = useState<'above' | 'below'>('above');
@@ -222,7 +225,7 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-5xl bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden my-4">
+      <div className="w-full max-w-7xl bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden my-4">
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-800 bg-slate-950/70 flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -433,81 +436,131 @@ export const InstrumentDetailModal: React.FC<InstrumentDetailModalProps> = ({
                 </div>
               )}
 
-              {/* Detail Tabs */}
-              <div className="flex items-center gap-1 border-b border-slate-800 overflow-x-auto">
-                {[
-                  { id: 'overview', label: '總覽與 K 線圖', icon: TrendingUp },
-                  { id: 'technical', label: '技術分析摘要', icon: BarChart3 },
-                  { id: 'history', label: '歷史數據與匯出', icon: Table2 },
-                  {
-                    id: 'notes',
-                    label: `我的筆記與警示 (${symbolNotes.length + symbolAlerts.length})`,
-                    icon: FileText,
-                  },
-                ].map((t) => {
-                  const Icon = t.icon;
-                  return (
+              {/* Detail Tabs + 右側盤口收合開關 */}
+              <div className="flex items-center justify-between gap-2 border-b border-slate-800">
+                <div className="flex items-center gap-1 overflow-x-auto">
+                  {[
+                    { id: 'overview', label: '總覽與 K 線圖', icon: TrendingUp },
+                    { id: 'technical', label: '技術分析摘要', icon: BarChart3 },
+                    { id: 'history', label: '歷史數據與匯出', icon: Table2 },
+                    {
+                      id: 'notes',
+                      label: `我的筆記與警示 (${symbolNotes.length + symbolAlerts.length})`,
+                      icon: FileText,
+                    },
+                  ].map((t) => {
+                    const Icon = t.icon;
+                    return (
+                      <button
+                        key={t.id}
+                        onClick={() => setActiveTab(t.id as any)}
+                        className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
+                          activeTab === t.id
+                            ? 'border-amber-400 text-amber-300'
+                            : 'border-transparent text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4" />
+                        {t.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeTab === 'overview' &&
+                  detail.market !== 'FX' &&
+                  detail.category !== 'index' && (
                     <button
-                      key={t.id}
-                      onClick={() => setActiveTab(t.id as any)}
-                      className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
-                        activeTab === t.id
-                          ? 'border-amber-400 text-amber-300'
-                          : 'border-transparent text-slate-400 hover:text-slate-200'
+                      type="button"
+                      onClick={() => setShowOrderBook((v) => !v)}
+                      className={`hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 mb-1 rounded-lg border text-xs font-semibold shrink-0 transition-colors ${
+                        showOrderBook
+                          ? 'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25'
+                          : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
                       }`}
+                      title={showOrderBook ? '收合右側五檔與成交明細，展開全寬 K 線圖' : '展開右側即時五檔與逐筆成交明細'}
                     >
-                      <Icon className="w-4 h-4" />
-                      {t.label}
+                      {showOrderBook ? (
+                        <>
+                          <PanelRightClose className="w-3.5 h-3.5" />
+                          收合盤口
+                        </>
+                      ) : (
+                        <>
+                          <PanelRightOpen className="w-3.5 h-3.5" />
+                          {detail.market === 'TW' ? '展開五檔盤口' : '展開即時盤口'}
+                        </>
+                      )}
                     </button>
-                  );
-                })}
+                  )}
               </div>
 
               {/* Tab Content */}
               {activeTab === 'overview' && (
                 <div className="space-y-4">
-                  <CandleChart
-                    candles={detail.candles}
-                    technical={detail.technical}
-                    redUp={redUp}
-                    tvSymbol={detail.tvSymbol}
-                    rangeKey={rangeKey}
-                    onRangeChange={handleRangeChange}
-                    loading={loading}
-                    intradayNoteZh={detail.intradayNoteZh}
-                  />
+                  {/* 桌機版：左 8 欄 K 線圖 ＋ 右 4 欄常駐五檔／逐筆明細；手機版自動上下堆疊 */}
+                  <div
+                    className={
+                      showOrderBook && detail.market !== 'FX' && detail.category !== 'index'
+                        ? 'grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch'
+                        : 'space-y-4'
+                    }
+                  >
+                    <div
+                      className={
+                        showOrderBook && detail.market !== 'FX' && detail.category !== 'index'
+                          ? 'lg:col-span-8 min-w-0'
+                          : ''
+                      }
+                    >
+                      <CandleChart
+                        candles={detail.candles}
+                        technical={detail.technical}
+                        redUp={redUp}
+                        tvSymbol={detail.tvSymbol}
+                        rangeKey={rangeKey}
+                        onRangeChange={handleRangeChange}
+                        loading={loading}
+                        intradayNoteZh={detail.intradayNoteZh}
+                      />
+                    </div>
 
-                  {/* 盤中即時資訊（台股五檔委買賣／漲跌停／逐筆明細；美股盤前盤後／VWAP／分時明細） */}
-                  <IntradayPanel
-                    symbol={detail.symbol}
-                    market={detail.market}
-                    redUp={redUp}
-                    autoRefresh={autoRefresh}
-                    onLiveQuoteTick={(live: IntradayInfo) => {
-                      if (!live.price || live.price <= 0) return;
-                      setDetail((prev) => {
-                        if (!prev || prev.symbol !== live.symbol) return prev;
-                        return {
-                          ...prev,
-                          quote: {
-                            ...prev.quote,
-                            price: live.price ?? prev.quote.price,
-                            prevClose: live.prevClose ?? prev.quote.prevClose,
-                            change: live.change ?? prev.quote.change,
-                            changePercent: live.changePercent ?? prev.quote.changePercent,
-                            open: live.open ?? prev.quote.open,
-                            dayHigh: live.high ?? prev.quote.dayHigh,
-                            dayLow: live.low ?? prev.quote.dayLow,
-                            volume:
-                              live.volumeShares && live.volumeShares > 0
-                                ? live.volumeShares
-                                : prev.quote.volume,
-                            updatedAt: live.updatedAt || prev.quote.updatedAt,
-                          },
-                        };
-                      });
-                    }}
-                  />
+                    {showOrderBook && detail.market !== 'FX' && detail.category !== 'index' && (
+                      <div className="lg:col-span-4 min-w-0">
+                        <IntradayPanel
+                          symbol={detail.symbol}
+                          market={detail.market}
+                          redUp={redUp}
+                          autoRefresh={autoRefresh}
+                          layout="sidebar"
+                          onLiveQuoteTick={(live: IntradayInfo) => {
+                            if (!live.price || live.price <= 0) return;
+                            setDetail((prev) => {
+                              if (!prev || prev.symbol !== live.symbol) return prev;
+                              return {
+                                ...prev,
+                                quote: {
+                                  ...prev.quote,
+                                  price: live.price ?? prev.quote.price,
+                                  prevClose: live.prevClose ?? prev.quote.prevClose,
+                                  change: live.change ?? prev.quote.change,
+                                  changePercent: live.changePercent ?? prev.quote.changePercent,
+                                  open: live.open ?? prev.quote.open,
+                                  dayHigh: live.high ?? prev.quote.dayHigh,
+                                  dayLow: live.low ?? prev.quote.dayLow,
+                                  volume:
+                                    live.volumeShares && live.volumeShares > 0
+                                      ? live.volumeShares
+                                      : prev.quote.volume,
+                                  updatedAt: live.updatedAt || prev.quote.updatedAt,
+                                },
+                              };
+                            });
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
 
                   {/* Pro Insights: Fair Value Range + 5D Financial Health + Piotroski F-Score */}
                   {detail.proInsights &&

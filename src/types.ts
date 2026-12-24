@@ -644,9 +644,25 @@ export interface IntradayTick {
   sessionZh: string;
 }
 
+export interface Level1Quote {
+  bidPrice: number | null;
+  bidSize: number;
+  askPrice: number | null;
+  askSize: number;
+  spread: number | null;
+  spreadPct: number | null;
+  bidRatioPct: number;
+  isRealTime: boolean;
+  timestampZh?: string;
+  sourceZh: string;
+}
+
 export interface IntradayInfo {
   symbol: string;
   market: 'TW' | 'US';
+  board?: 'tse' | 'otc';
+  sourceZh?: string;
+  ticksSourceZh?: string;
   sessionState: 'PRE_MARKET' | 'OPEN' | 'POST_MARKET' | 'CLOSED';
   sessionLabelZh: string;
   localTime: string;
@@ -673,6 +689,7 @@ export interface IntradayInfo {
   extendedChange?: number | null;
   extendedChangePercent?: number | null;
   extendedTime?: string | null;
+  level1Quote?: Level1Quote | null;
   orderBook: OrderBookSnapshot | null;
   recentTicks: IntradayTick[];
   updatedAt: string;

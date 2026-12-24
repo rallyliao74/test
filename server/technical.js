@@ -875,8 +875,59 @@ export function computeNxRibbon(candles) {
   const longFillActive = latest.a1 > latest.b1;
   const warmedUp = candles.length >= 90;
 
+  // 計算藍黃中軸間距 (%)、藍帶斜率是否向上、是否正在向上收斂準備穿越黃帶（金叉醞釀）或近 5 根剛上穿金叉
+  const lookback = Math.min(5, series.length - 1);
+  const prevRef = series[series.length - 1 - lookback];
+  const prev1 = series[series.length - 2];
+  const prevShortMid = (prevRef.a + prevRef.b) / 2;
+  const prevLongMid = (prevRef.a1 + prevRef.b1) / 2;
+  const prev1ShortMid = (prev1.a + prev1.b) / 2;
+
+  const gapPct = longMid > 0 ? round(((shortMid - longMid) / longMid) * 100, 2) : 0;
+  const prevGapPct = prevLongMid > 0 ? ((prevShortMid - prevLongMid) / prevLongMid) * 100 : 0;
+  const blueSlopeUp = shortMid > prevShortMid && shortMid >= prev1ShortMid * 0.9995;
+  const convergingUp = gapPct > prevGapPct + 0.15;
+
+  // 檢查過去 1~5 根內是否曾經處於藍在黃下（用來判定「剛上穿金叉」）
+  let wasBelowRecently = false;
+  for (let i = Math.max(0, series.length - 1 - lookback); i < series.length - 1; i++) {
+    const sm = (series[i].a + series[i].b) / 2;
+    const lm = (series[i].a1 + series[i].b1) / 2;
+    if (sm <= lm) {
+      wasBelowRecently = true;
+      break;
+    }
+  }
+
+  // 藍帶向上準備穿過黃帶（金叉醞釀）：藍在黃下或剛貼齊 (-4.8% ~ +0.35%)、藍帶向上翻揚、藍黃間距快速收斂，且價格撐在藍梯附近以上
+  const isGoldenImminent =
+    warmedUp &&
+    gapPct >= -4.8 &&
+    gapPct <= 0.35 &&
+    blueSlopeUp &&
+    convergingUp &&
+    latestClose >= shortLower * 0.985;
+
+  // 藍帶剛上穿黃帶（近 5 根剛完成金叉）
+  const isJustCrossedUp =
+    warmedUp && blueAboveYellow && wasBelowRecently && blueSlopeUp && gapPct <= 4.0;
+
+  let crossState = blueAboveYellow ? 'bull_trend' : 'bear_trend';
+  let crossTagZh = blueAboveYellow ? '藍在黃上' : '藍在黃下';
+  if (isGoldenImminent) {
+    crossState = 'golden_imminent';
+    crossTagZh = '藍帶向上準備穿黃帶';
+  } else if (isJustCrossedUp) {
+    crossState = 'just_crossed_up';
+    crossTagZh = '藍帶剛上穿黃帶';
+  }
+
   let arrangementZh = '藍梯與黃梯交纏（多空趨勢轉換區）';
-  if (blueClearAboveYellow) {
+  if (isGoldenImminent) {
+    arrangementZh = `藍梯向上翻揚逼近黃梯（距黃梯 ${gapPct.toFixed(1)}%，準備上穿金叉）`;
+  } else if (isJustCrossedUp) {
+    arrangementZh = `藍梯近 5 根剛由下往上穿越黃梯（新多頭金叉成型）`;
+  } else if (blueClearAboveYellow) {
     arrangementZh = '藍梯完全位於黃梯上方（標準多頭雙梯排列）';
   } else if (blueAboveYellow) {
     arrangementZh = '藍梯中軸站上黃梯（偏多結構形成中）';
@@ -890,7 +941,15 @@ export function computeNxRibbon(candles) {
   let action = 'neutral';
   let actionZh = '雙梯交纏震盪';
 
-  if (blueAboveYellow && latestClose > shortUpper) {
+  if (isGoldenImminent) {
+    positionZh = '藍帶由下往上快速逼近黃帶，且股價站穩藍梯附近（空翻多金叉醞釀）';
+    action = 'buy';
+    actionZh = '藍帶準備穿黃帶';
+  } else if (isJustCrossedUp) {
+    positionZh = '藍帶剛由下往上穿越黃帶完成金叉（波段轉強起漲觀察）';
+    action = 'buy';
+    actionZh = '藍帶剛上穿黃帶';
+  } else if (blueAboveYellow && latestClose > shortUpper) {
     positionZh = '股價穩站藍梯上緣上方，且藍在黃上（多頭主升波段）';
     action = 'buy';
     actionZh = '藍在黃上多頭';
@@ -926,6 +985,10 @@ export function computeNxRibbon(candles) {
       longFillActive,
       blueAboveYellow,
       warmedUp,
+      gapPct,
+      blueSlopeUp,
+      crossState,
+      crossTagZh,
       arrangementZh,
       positionZh,
       action,

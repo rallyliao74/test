@@ -220,6 +220,10 @@ export interface NxRibbonSummary {
   longFillActive: boolean;
   blueAboveYellow: boolean;
   warmedUp: boolean;
+  gapPct?: number;
+  blueSlopeUp?: boolean;
+  crossState?: 'golden_imminent' | 'just_crossed_up' | 'bull_trend' | 'bear_trend';
+  crossTagZh?: string;
   arrangementZh: string;
   positionZh: string;
   action: 'buy' | 'sell' | 'neutral';
@@ -475,6 +479,9 @@ export interface ScreenerRow {
   bollPercentB?: number | null;
   bollPositionZh?: string;
   nxBlueAboveYellow?: boolean | null;
+  nxCrossState?: 'golden_imminent' | 'just_crossed_up' | 'bull_trend' | 'bear_trend' | null;
+  nxGapPct?: number | null;
+  nxBlueSlopeUp?: boolean | null;
   nxActionZh?: string;
   supertrendBull?: boolean | null;
   technicalCode: 'strong_buy' | 'buy' | 'neutral' | 'sell' | 'strong_sell';

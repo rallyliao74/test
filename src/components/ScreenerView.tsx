@@ -178,6 +178,20 @@ const PRESETS: PresetDef[] = [
     },
   },
   {
+    id: 'nx_golden_imminent',
+    label: 'NX 藍帶準備穿黃帶',
+    badge: '金叉醞釀 · 空翻多',
+    viewTab: 'technical',
+    apply: { nxFilter: 'golden_imminent' },
+  },
+  {
+    id: 'nx_imminent_or_crossed',
+    label: 'NX 金叉醞釀＋剛上穿',
+    badge: '起漲全收錄',
+    viewTab: 'technical',
+    apply: { nxFilter: 'imminent_or_crossed' },
+  },
+  {
     id: 'nx_bull',
     label: 'NX 藍在黃上多頭',
     badge: 'NX 梯子',
@@ -593,7 +607,14 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
       chips.push({ id: 'bollFilter', label: `布林通道: ${filters.bollFilter}`, clear: () => updateFilter('bollFilter', 'any') });
     }
     if (filters.nxFilter !== 'any') {
-      const m: Record<string, string> = { blue_above: '藍在黃上多頭', blue_below: '藍在黃下空頭', pullback: '回踩梯子支撐' };
+      const m: Record<string, string> = {
+        golden_imminent: '藍帶向上準備穿過黃帶',
+        just_crossed_up: '藍帶剛上穿黃帶（近5日）',
+        imminent_or_crossed: '藍帶準備上穿＋剛上穿黃帶',
+        blue_above: '藍在黃上多頭',
+        blue_below: '藍在黃下空頭',
+        pullback: '回踩梯子支撐',
+      };
       chips.push({ id: 'nxFilter', label: `NX 梯子: ${m[filters.nxFilter] || filters.nxFilter}`, clear: () => updateFilter('nxFilter', 'any') });
     }
     if (filters.supertrendFilter !== 'any') {
@@ -784,6 +805,15 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
       }
 
       if (filters.nxFilter !== 'any') {
+        if (filters.nxFilter === 'golden_imminent' && r.nxCrossState !== 'golden_imminent') return false;
+        if (filters.nxFilter === 'just_crossed_up' && r.nxCrossState !== 'just_crossed_up') return false;
+        if (
+          filters.nxFilter === 'imminent_or_crossed' &&
+          r.nxCrossState !== 'golden_imminent' &&
+          r.nxCrossState !== 'just_crossed_up'
+        ) {
+          return false;
+        }
         if (filters.nxFilter === 'blue_above' && r.nxBlueAboveYellow !== true) return false;
         if (filters.nxFilter === 'blue_below' && r.nxBlueAboveYellow !== false) return false;
         if (filters.nxFilter === 'pullback' && r.nxActionZh !== '回踩梯子支撐') return false;
@@ -1673,6 +1703,9 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
                   className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-slate-100"
                 >
                   <option value="any">不限狀態</option>
+                  <option value="golden_imminent">藍帶向上準備穿過黃帶（金叉醞釀）</option>
+                  <option value="imminent_or_crossed">藍帶準備上穿 ＋ 剛上穿黃帶（起漲全收錄）</option>
+                  <option value="just_crossed_up">藍帶剛上穿黃帶（近 5 日金叉）</option>
                   <option value="blue_above">藍梯在黃梯上方（多頭排列）</option>
                   <option value="pullback">回踩藍／黃梯支撐觀察</option>
                   <option value="blue_below">藍梯在黃梯下方（空頭壓制）</option>
@@ -2247,17 +2280,34 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
                             {r.roe !== null && r.roe !== undefined ? `${r.roe.toFixed(1)}%` : '—'}
                           </td>
                           <td className="px-2.5 py-2.5 text-center whitespace-nowrap">
-                            <span
-                              className={`text-[11px] font-medium ${
-                                r.nxBlueAboveYellow === true
-                                  ? 'text-sky-300'
-                                  : r.nxBlueAboveYellow === false
-                                    ? 'text-amber-300/80'
-                                    : 'text-slate-600'
-                              }`}
-                            >
-                              {r.nxActionZh || '—'}
-                            </span>
+                            {r.nxCrossState === 'golden_imminent' || r.nxCrossState === 'just_crossed_up' ? (
+                              <span
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-bold ${
+                                  r.nxCrossState === 'golden_imminent'
+                                    ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+                                    : 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                                }`}
+                              >
+                                {r.nxActionZh}
+                                {r.nxGapPct !== null && r.nxGapPct !== undefined && (
+                                  <span className="font-mono opacity-85">
+                                    ({r.nxGapPct > 0 ? '+' : ''}{r.nxGapPct.toFixed(1)}%)
+                                  </span>
+                                )}
+                              </span>
+                            ) : (
+                              <span
+                                className={`text-[11px] font-medium ${
+                                  r.nxBlueAboveYellow === true
+                                    ? 'text-sky-300'
+                                    : r.nxBlueAboveYellow === false
+                                      ? 'text-amber-300/80'
+                                      : 'text-slate-600'
+                                }`}
+                              >
+                                {r.nxActionZh || '—'}
+                              </span>
+                            )}
                           </td>
                         </>
                       )}
@@ -2323,17 +2373,34 @@ export const ScreenerView: React.FC<ScreenerViewProps> = ({
                             {r.rsi14 !== null ? r.rsi14.toFixed(1) : '—'}
                           </td>
                           <td className="px-2.5 py-2.5 text-center whitespace-nowrap">
-                            <span
-                              className={
-                                r.nxBlueAboveYellow === true
-                                  ? 'text-sky-300 font-semibold'
-                                  : r.nxBlueAboveYellow === false
-                                    ? 'text-amber-300/80'
-                                    : 'text-slate-600'
-                              }
-                            >
-                              {r.nxActionZh || '—'}
-                            </span>
+                            {r.nxCrossState === 'golden_imminent' || r.nxCrossState === 'just_crossed_up' ? (
+                              <span
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-bold ${
+                                  r.nxCrossState === 'golden_imminent'
+                                    ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+                                    : 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                                }`}
+                              >
+                                {r.nxActionZh}
+                                {r.nxGapPct !== null && r.nxGapPct !== undefined && (
+                                  <span className="font-mono opacity-85">
+                                    ({r.nxGapPct > 0 ? '+' : ''}{r.nxGapPct.toFixed(1)}%)
+                                  </span>
+                                )}
+                              </span>
+                            ) : (
+                              <span
+                                className={
+                                  r.nxBlueAboveYellow === true
+                                    ? 'text-sky-300 font-semibold'
+                                    : r.nxBlueAboveYellow === false
+                                      ? 'text-amber-300/80'
+                                      : 'text-slate-600'
+                                }
+                              >
+                                {r.nxActionZh || '—'}
+                              </span>
+                            )}
                           </td>
                           <td className="px-2.5 py-2.5 text-center whitespace-nowrap">
                             {r.supertrendBull === true ? (

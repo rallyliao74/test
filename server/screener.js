@@ -208,6 +208,9 @@ async function fetchTwseLiveScreenerRows() {
         bollPercentB: null,
         bollPositionZh: '—',
         nxBlueAboveYellow: null,
+        nxCrossState: null,
+        nxGapPct: null,
+        nxBlueSlopeUp: null,
         nxActionZh: '—',
         supertrendBull: null,
         technicalCode: techCode,
@@ -292,6 +295,9 @@ function buildChartEnrichedFields(detail) {
     bollPercentB: boll ? Number((boll.percentB * 100).toFixed(1)) : null,
     bollPositionZh: boll?.actionZh || '—',
     nxBlueAboveYellow: nx ? Boolean(nx.blueAboveYellow) : null,
+    nxCrossState: nx?.crossState || null,
+    nxGapPct: nx?.gapPct ?? null,
+    nxBlueSlopeUp: nx ? Boolean(nx.blueSlopeUp) : null,
     nxActionZh: nx?.actionZh || '—',
     supertrendBull: st ? st.direction === 1 : null,
     technicalCode: detail.technical.overall.code,
@@ -339,50 +345,95 @@ export async function getScreenerUniverse() {
     }),
   ]);
 
-  // 2. Enrich featured TW catalog stocks with real 1y returns, RSI, TD9, Bollinger, NX & technical rating
+  // 2. 擴大台股 1 年期技術線分析覆蓋：整合核心清單 (TW_CORE_FUNDAMENTALS + Catalog) 與當日成交額前 24 名熱門股（共約 50 檔）
   const registry = await getTwseCompanyRegistry();
-  const twCatalog = INSTRUMENT_CATALOG.filter((i) => i.market === 'TW' && i.category !== 'index');
-  const twFeaturedEnriched = await runPool(twCatalog, 8, async (item) => {
-    const detail = await getInstrumentDetail(item.symbol, '1y');
-    const code = item.symbol.replace(/^TW:/, '');
-    const feat = TW_CORE_FUNDAMENTALS[code];
-    const classified = resolveTwClassification(code, item.nameZh, detail.quote.price, registry, feat);
-    const chartFields = buildChartEnrichedFields(detail);
-    const volume = detail.quote.volume || 0;
-
-    return {
-      symbol: item.symbol,
-      code,
-      market: 'TW',
-      nameZh: item.nameZh,
-      exchangeZh: item.exchangeZh,
-      sectorZh: classified.sectorZh,
-      industryZh: classified.industryZh,
-      industryCode: classified.industryCode,
-      currency: 'TWD',
-      price: detail.quote.price,
-      change: detail.quote.change,
-      changePercent: detail.quote.changePercent,
-      volume,
-      tradeValue: detail.quote.price * volume,
-      marketCapB: classified.marketCapB ?? feat?.marketCapB ?? null,
-      pe: feat?.pe ?? null,
-      pb: feat?.pb ?? null,
-      divYield: feat?.divYield ?? null,
-      peg: feat?.peg ?? null,
-      beta: feat?.beta ?? null,
-      ...chartFields,
-      dataSource: detail.quote.dataSource,
-      featuredRank: 2,
-    };
-  });
-
-  // Merge TWSE live fundamentals (PE / PB / Yield / official tradeValue & cap) into featured TW rows and recompute Pro Insights
   const twMap = new Map();
   for (const row of twseLiveRows) {
     twMap.set(row.symbol, row);
   }
+
+  const enrichTargetMap = new Map();
+  for (const item of INSTRUMENT_CATALOG) {
+    if (item.market === 'TW' && item.category !== 'index') {
+      enrichTargetMap.set(item.symbol, {
+        symbol: item.symbol,
+        code: item.symbol.replace(/^TW:/, ''),
+        nameZh: item.nameZh,
+        exchangeZh: item.exchangeZh,
+        rank: 2,
+      });
+    }
+  }
+  for (const code of Object.keys(TW_CORE_FUNDAMENTALS)) {
+    const sym = `TW:${code}`;
+    if (!enrichTargetMap.has(sym)) {
+      const live = twMap.get(sym);
+      const reg = registry.get(code);
+      enrichTargetMap.set(sym, {
+        symbol: sym,
+        code,
+        nameZh: live?.nameZh || reg?.nameZh || `台股 ${code}`,
+        exchangeZh: code.startsWith('00') ? '台股 ETF' : '台灣證交所',
+        rank: 2,
+      });
+    }
+  }
+  const topActiveTw = [...twseLiveRows]
+    .filter((r) => !r.code.startsWith('00') && !enrichTargetMap.has(r.symbol))
+    .sort((a, b) => (b.tradeValue || 0) - (a.tradeValue || 0))
+    .slice(0, 24);
+  for (const r of topActiveTw) {
+    enrichTargetMap.set(r.symbol, {
+      symbol: r.symbol,
+      code: r.code,
+      nameZh: r.nameZh,
+      exchangeZh: r.exchangeZh,
+      rank: 1,
+    });
+  }
+
+  const twFeaturedEnriched = await runPool([...enrichTargetMap.values()], 12, async (item) => {
+    try {
+      const detail = await getInstrumentDetail(item.symbol, '1y');
+      const code = item.code;
+      const feat = TW_CORE_FUNDAMENTALS[code];
+      const classified = resolveTwClassification(code, item.nameZh, detail.quote.price, registry, feat);
+      const chartFields = buildChartEnrichedFields(detail);
+      const volume = detail.quote.volume || 0;
+
+      return {
+        symbol: item.symbol,
+        code,
+        market: 'TW',
+        nameZh: item.nameZh,
+        exchangeZh: item.exchangeZh,
+        sectorZh: classified.sectorZh,
+        industryZh: classified.industryZh,
+        industryCode: classified.industryCode,
+        currency: 'TWD',
+        price: detail.quote.price,
+        change: detail.quote.change,
+        changePercent: detail.quote.changePercent,
+        volume,
+        tradeValue: detail.quote.price * volume,
+        marketCapB: classified.marketCapB ?? feat?.marketCapB ?? null,
+        pe: feat?.pe ?? null,
+        pb: feat?.pb ?? null,
+        divYield: feat?.divYield ?? null,
+        peg: feat?.peg ?? null,
+        beta: feat?.beta ?? null,
+        ...chartFields,
+        dataSource: detail.quote.dataSource,
+        featuredRank: item.rank,
+      };
+    } catch {
+      return null;
+    }
+  });
+
+  // Merge TWSE live fundamentals (PE / PB / Yield / official tradeValue & cap) into featured TW rows and recompute Pro Insights
   for (const featRow of twFeaturedEnriched) {
+    if (!featRow) continue;
     const live = twMap.get(featRow.symbol);
     twMap.set(
       featRow.symbol,

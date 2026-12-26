@@ -27,6 +27,7 @@ import {
   Star,
   TrendingUp,
   Wallet,
+  Zap,
 } from 'lucide-react';
 import type {
   CalendarEvent,
@@ -57,6 +58,7 @@ import {
   getMoveTextClass,
   getRatingBadgeClass,
 } from './lib/format';
+import { loadStreamKeyPrefs, STREAM_KEYS_UPDATED_EVENT } from './lib/streamKeys';
 import { TickerTape } from './components/TickerTape';
 import { Sparkline } from './components/Sparkline';
 import { InstrumentDetailModal } from './components/InstrumentDetailModal';
@@ -66,6 +68,7 @@ import { AlertsView } from './components/AlertsView';
 import { ScreenerView } from './components/ScreenerView';
 import { SectorsView } from './components/SectorsView';
 import { IntradayPulseBar } from './components/IntradayPulseBar';
+import { StreamSettingsModal } from './components/StreamSettingsModal';
 import { DEFAULT_WATCHLIST_GROUPS, WatchlistView } from './components/WatchlistView';
 
 type MainTab = 'markets' | 'sectors' | 'screener' | 'watchlist' | 'portfolio' | 'calendar' | 'alerts';
@@ -142,6 +145,20 @@ export default function App() {
   const [sidebarWatchMarket, setSidebarWatchMarket] = useState<'ALL' | 'TW' | 'US'>('ALL');
   const [redUp, setRedUp] = useState(true); // 台灣習慣：紅漲綠跌
   const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
+  const [streamSettingsOpen, setStreamSettingsOpen] = useState(false);
+  const [hasStreamKey, setHasStreamKey] = useState(() => {
+    const p = loadStreamKeyPrefs();
+    return Boolean(p.enabled && (p.fugleApiKey || p.finnhubApiKey));
+  });
+
+  useEffect(() => {
+    const sync = () => {
+      const p = loadStreamKeyPrefs();
+      setHasStreamKey(Boolean(p.enabled && (p.fugleApiKey || p.finnhubApiKey)));
+    };
+    window.addEventListener(STREAM_KEYS_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(STREAM_KEYS_UPDATED_EVENT, sync);
+  }, []);
 
   const handleJumpToSector = (target: SectorJumpTarget) => {
     setSelectedSymbol(null);
@@ -965,6 +982,19 @@ export default function App() {
           {/* Right Controls */}
           <div className="flex items-center gap-2">
             <button
+              onClick={() => setStreamSettingsOpen(true)}
+              title="設定個人免費富果／Finnhub API Key 開通毫秒級即時五檔與逐筆串流"
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                hasStreamKey
+                  ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300 hover:bg-emerald-500/25'
+                  : 'bg-slate-900 border-slate-700 text-amber-300 hover:border-amber-400/60 hover:bg-slate-800'
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{hasStreamKey ? '毫秒串流中' : '毫秒串流'}</span>
+            </button>
+
+            <button
               onClick={() => setRedUp((v) => !v)}
               title="切換漲跌顏色慣例"
               className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-medium text-slate-200 hover:bg-slate-800"
@@ -1590,6 +1620,11 @@ export default function App() {
           alerts={alerts}
         />
       )}
+
+      <StreamSettingsModal
+        open={streamSettingsOpen}
+        onClose={() => setStreamSettingsOpen(false)}
+      />
 
       {/* Floating Toast Notification（層級高於個股彈窗，確保點擊自選都有即時回饋） */}
       {toast && (
